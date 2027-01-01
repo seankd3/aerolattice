@@ -1,8 +1,9 @@
 import { caseData, parseCase, controls, bounds } from './case.ts';
 import { kernelId } from './compile.ts';
 import { unpack } from './restart.ts';
-import { useEffect, useMemo, useRef, useState, useLayoutEffect } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, useLayoutEffect } from 'react';
 import {
+  ChartNoAxesCombined,
   Box,
   Boxes,
   Download,
@@ -61,6 +62,7 @@ import { useVolume } from './useVolume.ts';
 import { exportShape, readSTL } from './mesh.ts';
 import type { Reading } from './solver.ts';
 
+const GridStudy = lazy(() => import('./GridStudy.tsx'));
 const wingDefaults: Partial<Setup> = profile;
 const storage = 'aerolattice.volume.v1';
 function saveFile(file: Blob, name: string) {
@@ -242,7 +244,16 @@ export default function Studio() {
   const delta = !!run.baseline && mode === 'delta';
   const [playing, play] = useState(true);
   const [batch, setBatch] = useState(4);
-  const [study, setStudy] = useState(false);
+  const [study, setStudy] = useState<false | 'tips' | 'grid'>(
+    location.hash === '#evidence' ? 'grid' : false,
+  );
+  useEffect(() => {
+    const open = () => {
+      if (location.hash === '#evidence') setStudy('grid');
+    };
+    window.addEventListener('hashchange', open);
+    return () => window.removeEventListener('hashchange', open);
+  }, []);
   const [exporting, show] = useState(false);
   const [packing, setPacking] = useState(false);
   const running = playing && !study && !exporting;
@@ -481,7 +492,7 @@ export default function Studio() {
             <div className="row">
               <h4>{run.baseline ? 'Editing B' : 'Wind tunnel'}</h4>
               {c.body === 'wing' && !run.baseline && (
-                <button className="tipsButton" title="Wingtip study" onClick={() => setStudy(true)}>
+                <button className="tipsButton" title="Wingtip study" onClick={() => setStudy('tips')}>
                   Wingtip study
                 </button>
               )}
@@ -529,6 +540,12 @@ export default function Studio() {
             <small>
               {grids[c.grid].join(' × ')} · {d.n.toLocaleString()} cells
             </small>
+            {c.body === 'wing' && (
+              <button className="gridLauncher" onClick={() => setStudy('grid')}>
+                <ChartNoAxesCombined />
+                Grid study
+              </button>
+            )}
           </section>
           {c.body !== 'empty' && (
             <section>
@@ -831,7 +848,29 @@ export default function Studio() {
         <span>{flow && running && !error ? ((flow.frame.rate * d.n) / 1e6).toFixed(1) : '—'} MLUPS</span>
         <span>WASM · D3Q19 TRT</span>
       </footer>
-      {study && (
+      {study === 'grid' && (
+        <Suspense fallback={<div className="notice3">Loading study…</div>}>
+          <GridStudy
+            active={c}
+            baseline={run.baseline && reference(run)}
+            save={saveFile}
+            close={(pair) => {
+              setStudy(false);
+              if (location.hash === '#evidence')
+                history.replaceState(null, '', location.pathname + location.search);
+              if (pair) {
+                setRun({ setup: pair[1], baseline: pair[0], resume: false });
+                pick(null);
+                setMode('wipe');
+                move(0.5);
+                notify('');
+                play(true);
+              }
+            }}
+          />
+        </Suspense>
+      )}
+      {study === 'tips' && (
         <WingStudy
           setup={c}
           save={saveFile}

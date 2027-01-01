@@ -18,7 +18,8 @@ import {
   type Flags,
 } from './options.ts';
 import { objectives, rank, frontier, propose, type Goal } from './search.ts';
-import { Output, audit, analyze } from './artifacts.ts';
+import { checkPair, readStudy, review, type Criteria } from '../volume/evidence.ts';
+import { Output, audit, analyze, loadAuditedStudy } from './artifacts.ts';
 import { benchmark } from './benchmark.ts';
 
 let code = 2;
@@ -68,7 +69,55 @@ function formatsFor(cases: Setup[], cmd: Command, f: Flags) {
     throw Error('Empty tunnel has no surface');
   return formats;
 }
+function criteria(f: Flags): Criteria {
+  const goal = (f.goal ?? 'efficiency') as Goal;
+  if (!objectives.includes(goal)) throw Error('Unknown objective');
+  if (f.expect !== undefined && !['A', 'B'].includes(f.expect)) throw Error('Expected --expect A or B');
+  return {
+    goal,
+    margin: numeric(f.margin ?? '0', 'margin', 0),
+    minLift: f['min-lift'] === undefined ? undefined : numeric(f['min-lift'], 'min-lift'),
+  };
+}
+function accepted(winner: string | null, expect?: string) {
+  return winner !== null && (!expect || winner === expect);
+}
 async function execute(cmd: Command, f: Flags) {
+  if (cmd === 'review') {
+    const path = required(f.from, 'from');
+    const load = (path: string) => {
+      code = 2;
+      const directory = path !== '-' && statSync(path).isDirectory();
+      code = directory ? 4 : 2;
+      return directory ? loadAuditedStudy(path) : { integrity: undefined, stored: loadCase(path) };
+    };
+    if (path === '-' && f.include === '-') throw Error('Only one input may use stdin');
+    const { integrity, stored } = load(path);
+    const extra = f.include ? load(f.include) : undefined;
+    code = 2;
+    const data = readStudy(stored, engine.sha256, extra?.stored);
+    const previous = data.study.verification;
+    const defaults = previous?.criteria;
+    const verification = review(
+      data,
+      numeric(f.index ?? String(previous?.index ?? 0), 'index', 0, data.rows.length - 1, true),
+      numeric(f.candidate ?? String(previous?.candidate ?? 1), 'candidate', 0, data.rows.length - 1, true),
+      criteria({
+        ...f,
+        goal: f.goal ?? defaults?.goal,
+        margin: f.margin ?? String(defaults?.margin ?? 0),
+        'min-lift':
+          f['min-lift'] ?? (defaults?.minLift === undefined ? undefined : String(defaults.minLift)),
+      }),
+    );
+    return {
+      integrity,
+      includedIntegrity: extra?.integrity,
+      verification,
+      expect: f.expect,
+      ok: accepted(verification.winner, f.expect),
+    };
+  }
   if (cmd === 'schema') return schema();
   if (cmd === 'benchmark') {
     code = 1;
@@ -114,29 +163,38 @@ async function execute(cmd: Command, f: Flags) {
   const budget = numeric(f.budget ?? '7', 'budget', 2, 128, true);
   const seed = numeric(f.seed ?? '17', 'seed', 0, 1e6, true);
   const optimize = cmd === 'optimize';
+  const verifying = cmd === 'verify';
+  const settings = verifying ? criteria(f) : undefined;
   let cases = [base];
-  if (cmd === 'compare') {
+  if (cmd === 'compare' || verifying) {
     const path = required(f.against, 'against');
     if (path === '-' && f.case === '-') throw Error('Only one case may use stdin');
     const b = parseCase(loadCase(path));
-    if (b.body === 'stl' || b.grid !== base.grid || b.speed !== base.speed || b.re !== base.re)
+    if (verifying) checkPair(base, b);
+    else if (b.body === 'stl' || b.grid !== base.grid || b.speed !== base.speed || b.re !== base.re)
       throw Error('Compare built-in cases with matching grid, speed and Re');
     cases.push(b);
   }
   if (cmd === 'sweep') cases = sweep(base, f.vary ?? []);
-  if (cmd === 'refine') {
-    cases = (f.grids ?? 'draft,standard,fine').split(',').map((g) => gridOf(base, g));
-    if (cases.length < 2 || cases.some((c, i) => i && domain(c).k <= domain(cases[i - 1]).k))
+  if (cmd === 'refine' || verifying) {
+    const levels = (f.grids ?? (verifying ? 'draft,standard' : 'draft,standard,fine'))
+      .split(',')
+      .map((g) => gridOf(base, g));
+    if (levels.length < 2 || levels.some((c, i) => i && domain(c).k <= domain(levels[i - 1]).k))
       throw Error('Use at least two grids in increasing order');
+    cases = levels.flatMap((level) => cases.map((c) => gridOf(c, level.grid)));
   }
+  const referenceFor = (c: Setup) => (cmd === 'compare' || verifying ? gridOf(base, c.grid) : c);
   if (optimize && base.body !== 'wing') throw Error('Optimization requires a wing');
   const finer = f.recheck ? gridOf(base, f.recheck) : undefined;
   if (finer && domain(finer).k <= domain(base).k) throw Error('Recheck requires a finer grid');
-  const plan = (c: Setup) => planFor(c, f, cmd === 'refine' ? cases[0] : base);
+  const plan = (c: Setup) => planFor(c, f, cmd === 'refine' || verifying ? cases[0] : base);
   const formats = formatsFor(cases, cmd, f);
   const planned = [...cases, ...(finer ? [finer] : [])].map((c) => {
-    const info = validate(c, cmd === 'compare' ? base : c);
+    const info = validate(c, referenceFor(c));
     const schedule = plan(c);
+    if (verifying && (schedule.steps - schedule.warmup) % 4)
+      throw Error('Verification needs a measurement window divisible by four on every grid.');
     if ((restart?.history.at(-1)?.step ?? 0) + schedule.steps > 4294967295)
       throw Error('Step limit exceeded');
     const count = optimize ? (c === finer ? Math.min(3, budget) : budget) : 1;
@@ -151,6 +209,8 @@ async function execute(cmd: Command, f: Flags) {
     return {
       engine,
       planned,
+      criteria: settings,
+      expect: f.expect,
       search,
       limits,
       maxCellUpdates: planned.reduce((s, r) => s + r.maxCellUpdates, 0),
@@ -192,7 +252,7 @@ async function execute(cmd: Command, f: Flags) {
   }
   if (optimize) {
     while (runs.length < budget) await run(propose(base, runs, budget, goal, minLift, seed), base);
-  } else for (const c of cases) await run(c, cmd === 'compare' ? base : c);
+  } else for (const c of cases) await run(c, referenceFor(c));
   const ranking = (rows: Report[], offset = 0) => {
     const ranked = rank(rows, goal, minLift).map((r) => ({ ...r, index: offset + r.index }));
     return {
@@ -222,7 +282,23 @@ async function execute(cmd: Command, f: Flags) {
   if (best != null) out?.write('best.json', JSON.stringify(runs[best].case, null, 2) + '\n');
   const differences =
     cmd === 'compare' || cmd === 'refine' ? runs.slice(1).map((r, i) => delta(runs[i], r)) : undefined;
-  const ok = best !== null && !runs.some((r) => r.quality.violations.length);
+  const verification = settings
+    ? review(readStudy({ engine, runs }, engine.sha256), 0, 1, settings)
+    : undefined;
+  if (recheck && recheck.ranked.length >= 2) {
+    const [first, second] = recheck.ranked;
+    Object.assign(recheck, {
+      verification: review(readStudy({ engine, runs }, engine.sha256), first.index, second.index, {
+        goal,
+        minLift,
+        margin: 0,
+      }),
+    });
+  }
+  const ok =
+    (!verification || accepted(verification.winner, f.expect)) &&
+    best !== null &&
+    !runs.some((r) => r.quality.violations.length);
   const experiment = {
     api,
     command: cmd,
@@ -233,6 +309,8 @@ async function execute(cmd: Command, f: Flags) {
     search,
     runs,
     differences,
+    verification,
+    expect: f.expect,
     screening,
     recheck,
     best,

@@ -710,3 +710,10 @@
     display: none;
   }
 }
+.studio .gridLauncher {
+  background: #173237;
+  border: 1px solid #245050;
+  color: var(--accent);
+  width: 100%;
+  margin-top: 12px;
+}

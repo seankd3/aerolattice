@@ -2,12 +2,12 @@ import { caseData, parseCase, controls } from '../volume/case.ts';
 import type { Setup } from '../volume/model.ts';
 import type { Report } from './experiment.ts';
 
-export const objectives = ['efficiency', 'lift', 'drag'] as const;
-export type Goal = (typeof objectives)[number];
+import { objective, type Goal } from '../volume/evidence.ts';
+export { objectives, type Goal } from '../volume/evidence.ts';
 export function score(row: Report, goal: Goal, minLift: number) {
   const s = row.summary;
   if (row.quality.status === 'failed' || s.cd.mean <= 0 || s.cl.mean < minLift) return null;
-  return goal === 'efficiency' ? s.liftToDrag : goal === 'lift' ? s.cl.mean : -s.cd.mean;
+  return objective(goal, s.cd.mean, s.cl.mean);
 }
 export function rank(rows: Report[], goal: Goal, minLift: number) {
   return rows

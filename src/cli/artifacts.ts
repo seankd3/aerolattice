@@ -15,6 +15,7 @@ import {
   type Forces,
   type Limits,
 } from './experiment.ts';
+import { quarterMeans } from '../volume/measure.ts';
 import type { Reading } from '../volume/solver.ts';
 
 export function runPath(index: number) {
@@ -85,6 +86,23 @@ export function audit(dir: string) {
     kernelMatches: experiment.engine.sha256 === engine.sha256,
   };
 }
+// Rebuild the evidence from the audited per-step forces. A directory also
+// supports studies recorded before quarter means were saved in experiment.json.
+export function loadAuditedStudy(dir: string) {
+  const integrity = audit(dir);
+  const stored = JSON.parse(readFileSync(join(dir, 'experiment.json'), 'utf8'));
+  for (let i = 0; i < integrity.runs; i++) {
+    const { report, raw, history } = trace(dir, i);
+    const summary = summarize(raw, history, report.plan.warmup);
+    if (
+      JSON.stringify(report) !== JSON.stringify(stored.runs[i]) ||
+      JSON.stringify(summary) !== JSON.stringify(report.summary)
+    )
+      throw Error('Trace or run report differs from experiment at ' + i);
+    stored.runs[i].quarters = quarterMeans(raw, report.plan.warmup);
+  }
+  return { integrity, stored };
+}
 export function analyze(
   dir: string,
   index: number,
@@ -92,19 +110,7 @@ export function analyze(
   limits: Limits,
   blocks?: number,
 ) {
-  const read = (name: string) => readFileSync(join(dir, runPath(index), name), 'utf8');
-  const report: Report = JSON.parse(read('report.json'));
-  const history: Reading[] = JSON.parse(read('history.json'));
-  const raw = read('forces.csv')
-    .trim()
-    .split('\n')
-    .slice(1)
-    .map((row) => row.split(',').map(Number) as Forces);
-  if (
-    raw.length !== report.plan.steps ||
-    raw.some((r, i) => r.length !== 4 || r[0] !== report.start + i + 1 || !r.every(Number.isFinite))
-  )
-    throw Error('Invalid force trace');
+  const { report, raw, history } = trace(dir, index);
   const discard = warmup ?? report.plan.warmup;
   if (discard >= raw.length) throw Error('Warmup must leave at least one measured step');
   const windowStart = ((report.start + discard) * Number(report.case.speed)) / report.L;
@@ -135,4 +141,20 @@ export function analyze(
     variability,
     quality: assess(summary, windowStart, limits),
   };
+}
+function trace(dir: string, index: number) {
+  const read = (name: string) => readFileSync(join(dir, runPath(index), name), 'utf8');
+  const report: Report = JSON.parse(read('report.json'));
+  const history: Reading[] = JSON.parse(read('history.json'));
+  const raw = read('forces.csv')
+    .trim()
+    .split('\n')
+    .slice(1)
+    .map((row) => row.split(',').map(Number) as Forces);
+  if (
+    raw.length !== report.plan.steps ||
+    raw.some((r, i) => r.length !== 4 || r[0] !== report.start + i + 1 || !r.every(Number.isFinite))
+  )
+    throw Error('Invalid force trace');
+  return { report, raw, history };
 }

@@ -21,6 +21,16 @@ Remove `--dry-run` and add `--events --out study` to run it. The [recorded searc
 
 Use **Import** for STL, JSON inputs or a .aero restart. **Export** can send a single built-in simulation back to the CLI. The checkpoint preserves the field, force history and solver state. A JSON case saves only inputs. The CLI supports probes, slices, grid studies, controlled comparisons, parameter sweeps, quality limits and offline reanalysis.
 
+## Does the winner change with resolution?
+
+Open the [interactive grid study](https://seankd3.github.io/aerolattice/#evidence). The two finalists from the search traded places. Wing 05 led on draft. Wing 06 led on standard and fine. Each held its lead in every quarter of the respective measurement window. Changing the objective to drag gives a different answer. Wing 06 had lower drag on all three grids.
+
+![Matched grid study comparing Wing 05 and Wing 06 in each time block](docs/screenshots/grid-study.png)
+
+- Pick A and B, choose a metric and set a minimum lead or lift floor. The bars show which wing led in each time block. Expand **Measurement details** for force coefficients, peak flux imbalance, Mach and drift.
+- Choose **Compare in 3D** to start that pair in the tunnel on the selected grid. Edit B, then open **Grid study** and choose **Run 4 cases** for new draft and standard simulations. Include fine to run all six. Each run starts from uniform flow. Closing the study cancels active calculations. The last displayed results stay available in the current page session.
+- **Save JSON** takes a study back to the CLI. **Open JSON** accepts a CLI experiment or saved browser study. You can also run the [agent checks](docs/CLI.md#verify-a-design-decision) entirely offline.
+
 ## Fly through a wake
 
 1. Drag to orbit, scroll or pinch to zoom and use **F** to fit the tunnel. The opening swept wing resumes from step 2,400. **Reset** starts with uniform flow. The solver can also run from scratch if the optional 11 MB restart is unavailable.

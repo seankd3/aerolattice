@@ -30,7 +30,7 @@ Each invocation writes one JSON document to stdout. Use `--pretty` for indentati
 | 0 | Command completed and any requested gates passed |
 | 1 | Solver or runtime failure |
 | 2 | Invalid input, unsupported flag or preflight error |
-| 3 | Numerical gate failed, benchmark failed or no eligible design |
+| 3 | Numerical gate failed, benchmark failed, no eligible design or verification did not meet the target |
 | 4 | Checkpoint or artifact integrity check failed |
 
 - `help COMMAND` lists accepted flags. `schema` returns the same catalog plus a Draft 2020-12 JSON Schema under `caseSchema`. Case inputs use a required `body` and optional properties with defaults. Unknown fields, inapplicable parameters, nonfinite numbers and invalid bounds are errors.
@@ -60,6 +60,41 @@ Each invocation writes one JSON document to stdout. Use `--pretty` for indentati
 **Optimize** includes the original wing in the budget. It samples sweep, tip rise, camber, tip washout and thickness using a seeded Halton sequence with rounding to the control increments. It keeps planform area, incidence and flow fixed. After the first 65% of challengers, rounded up, it samples within 17.5% of each parameter's full range around the best eligible result, clipped to bounds. Without an eligible design it continues global exploration.
 
 Ranking requires positive mean drag, the lift floor and all requested gates. Efficiency maximizes mean Cl divided by mean Cd, lift maximizes mean Cl and drag maximizes negative mean Cd. The Pareto set retains eligible designs unmatched on both higher lift and lower drag. With `--recheck`, the baseline and up to two eligible challengers run again on a finer grid. Inspect `recheck.screened` for their original indexes. `best` is a global run index on the final grid or null. A failed gate on any run still sets exit 3. Inspect the full results before using best.json.
+
+## Verify a design decision
+
+**Review without rerunning.** The archived search and two subsequent fine-grid simulations make a regression test for agents. The first command below should exit 3 with `verdict: "reversed"` and a null winner. The second should exit 0. Both read the same six matched simulations, evaluated for different objectives.
+
+```sh
+./bin/aero review --from discoveries/wing-search.json --include discoveries/wing-fine.json \
+  --index 5 --candidate 6 --goal efficiency --pretty
+./bin/aero review --from discoveries/wing-search.json --include discoveries/wing-fine.json \
+  --index 5 --candidate 6 --goal drag --expect B
+```
+
+**Run new cases.** Use two different built-in wings with the same root incidence, inlet speed and Reynolds number. A sets the force reference. The grid list overrides both stored grids. The default is draft and standard. Add fine for a six-run study. Start with a cost estimate.
+
+```sh
+./bin/aero verify --case examples/wing-05.json --against examples/wing-06.json \
+  --grids draft,standard,fine --dry-run
+./bin/aero verify --case examples/wing-05.json --against examples/wing-06.json \
+  --grids standard,fine --goal efficiency --min-lift 0.12 --expect B --events --out check
+./bin/aero review --from check --margin 0.01
+```
+
+The first grid sets the time plan. Steps and warmup scale with grid density. The measurement count must divide into four equal blocks on each grid. Each block uses all instantaneous samples and computes L/D as the ratio of its means. For lift and efficiency, advantage is B minus A. For drag, advantage is A minus B. A positive advantage always favors B.
+
+| Verification result | Interpretation |
+| --- | --- |
+| `consistent` | One wing leads in every full window and every quarter of at least two matched grids, with no blocking issues. |
+| `reversed` | Opposite wings lead beyond the margin on different grids. |
+| `inconclusive` | Evidence is insufficient, too close, time-sensitive or disqualified by a limit. |
+
+- Inspect `verification.winner`, `levels`, `issues` and `skipped`. The lead must strictly exceed `--margin` in objective units, with a numerical tie floor of 1e-12. If supplied, `--min-lift` must hold for both wings in every block and full window. The check also withholds a winner for startup, fewer than 64 measured steps, nonpositive drag, sampled Mach above 0.3 or a failed recorded gate. Four blocks reveal time variation. They are not independent confidence intervals.
+- Without `--expect`, either consistent winner passes. With `--expect B`, even a consistent A win returns exit 3. Invalid cases, mismatched flow, incompatible scales, restarted segments, unequal dimensionless windows and duplicate design/grid pairs fail as input errors. Only common grids count. Unpaired levels appear in `skipped`.
+- `review` accepts a results directory, one experiment JSON or stdin. Use `--include` for a second input. Directories are audited and the means are recomputed from the force trace. Standalone JSON is checked for internal consistency only. The original archived search has consecutive 32-step means that exactly tile each quarter. Older files without sufficient time information cannot produce a consistent verdict.
+- `--index` and `--candidate` refer to run indexes in the concatenated inputs. They identify the designs across grids. A saved verification supplies the default pair and criteria. Otherwise the defaults are 0 and 1, efficiency, zero margin and no lift floor. Override the options to retest a decision. The optional `--expect` is specific to each invocation.
+- A rechecked optimization also reports `recheck.verification` for the top two eligible rechecked designs, when available. The search still returns its final-grid ranking and best.json. Use a separate `review` as the decision gate. The [browser grid study](https://seankd3.github.io/aerolattice/#evidence) can open experiment.json and export a portable study for the same check.
 
 ## Measurement and restart rules
 

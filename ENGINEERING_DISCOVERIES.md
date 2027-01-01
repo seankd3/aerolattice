@@ -20,6 +20,20 @@ The study held span, chord, taper, root incidence, inlet speed and Reynolds numb
 ./bin/aero analyze --from wing-search --index 9 --blocks 2
 ```
 
+## The two finalists on a third grid
+
+[Wing 05](examples/wing-05.json) and [Wing 06](examples/wing-06.json) ran again on a 132 × 54 × 90 lattice. Each started from uniform flow and ran 3,072 steps. The [fine-grid record](discoveries/wing-fine.json) contains the final 768 steps as 24 consecutive 32-step means. Both wings have the same reference chord and planform area. The time window matches the original search.
+
+| Grid | Wing 05 L/D | Wing 06 L/D | 06 minus 05 | Quarter leaders |
+| --- | ---: | ---: | ---: | --- |
+| Draft | 0.3537 | 0.3437 | −0.0101 | 05 in all four |
+| Standard | 0.3783 | 0.3955 | +0.0173 | 06 in all four |
+| Fine | 0.3983 | 0.4244 | +0.0261 | 06 in all four |
+
+On fine, Wing 06 produced Cl 0.2501 and Cd 0.5892. Wing 05 produced Cl 0.2399 and Cd 0.6023. The choice of grid changes the efficiency ranking, even though each grid has a stable ordering over time. The efficiency gap also grew between the two finest resolutions. This study does not establish grid convergence. If the objective is lower drag alone, Wing 06 leads across all three grids.
+
+[Explore the time blocks](https://seankd3.github.io/aerolattice/#evidence) or [reproduce the checks](docs/CLI.md#verify-a-design-decision). The initial wing was not rerun on fine.
+
 ## 3D swept wing at Re 140
 
 The [six recorded simulations](discoveries/wingtips.json) compare three tip heights. The flat tip gave the highest ratio of mean lift to mean drag on both grids. The raised tips had less lift and more drag at this angle. This does not imply that raising a wingtip generally hurts efficiency.

@@ -1,0 +1,322 @@
+dialog.gridStudy {
+  --left: #ffb77c;
+  width: min(980px, 96vw);
+  max-width: 96vw;
+  max-height: 94dvh;
+  overflow: auto;
+  background: #101923;
+  border-color: #34465a;
+  box-shadow: 0 22px 95px #0009;
+}
+.gridStudy article {
+  padding: 22px 26px;
+}
+.gridHead h2,
+.gridTools,
+.gridPair > div,
+.gridPair label,
+.gridCompute,
+.gridVerdict > div,
+.gridValues,
+.gridLevels,
+.gridPair,
+.gridLegend {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.gridHead h2 svg {
+  color: var(--accent);
+  width: 22px;
+  height: 22px;
+}
+.gridHead .group {
+  gap: 4px;
+}
+.gridHead button,
+.gridCard button {
+  font-size: 12px;
+  background: #1a2736;
+}
+.gridHead button:last-child {
+  background: transparent;
+}
+.gridTools {
+  margin: 17px 0 15px;
+  align-items: end;
+}
+.gridTools label {
+  font-size: 12px;
+  color: #a5b6c8;
+}
+.gridTools input,
+.gridTools select {
+  display: block;
+  margin-top: 5px;
+}
+.gridTools input {
+  background: #161f2a;
+  border-radius: 6px;
+  border: 1px solid #303e4e;
+  width: 108px;
+  height: 33px;
+  padding: 0 9px;
+  color: #fff;
+  font: 13px var(--mono);
+}
+.gridTools small {
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-bottom: 7px;
+}
+.gridPair > div,
+.gridCard {
+  flex: 1;
+  min-width: 0;
+  background: #0c141f;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+.gridPair > div {
+  background: linear-gradient(115deg, #172537, #0c151f);
+  padding: 9px 12px;
+  min-height: 118px;
+}
+.gridPair svg {
+  width: 45%;
+  max-height: 106px;
+}
+.gridPair label {
+  font: bold 15px var(--mono);
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.gridPair select {
+  font-size: 13px;
+  color: inherit;
+  border-color: transparent;
+  background: #ffffff08;
+  height: 30px;
+}
+.gridPair small {
+  font-size: 11.5px;
+}
+.gridStudy .wingA {
+  color: var(--left);
+}
+.gridStudy .wingB {
+  color: var(--accent);
+}
+.gridVerdict,
+.gridStudy .problem {
+  margin: 14px 0;
+  background: #312820;
+  border-radius: 7px;
+  border-left: 3px solid #eaa465;
+  padding: 12px 16px;
+  color: #ffca90;
+}
+.gridVerdict.consistent {
+  background: #143233;
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.gridVerdict strong {
+  font-weight: 600;
+  font-size: 15px;
+}
+.gridVerdict small {
+  color: #d3c7bc;
+}
+.gridVerdict > div,
+.gridValues {
+  justify-content: space-between;
+}
+.gridLegend {
+  margin: 15px 0 7px;
+}
+.gridLevels {
+  align-items: stretch;
+}
+.gridCard {
+  padding: 13px 15px;
+  display: flex;
+  flex-direction: column;
+}
+.gridCard strong {
+  text-transform: capitalize;
+  font-size: 14px;
+}
+.gridValues {
+  margin: 14px 0 7px;
+  font: 600 15px var(--mono);
+}
+.advantage {
+  font: 12px var(--mono);
+}
+.blockPlot {
+  margin: 12px 0;
+}
+.blockLine {
+  display: grid;
+  grid-template-columns: 23px auto 60px;
+  align-items: center;
+  height: 21px;
+  font: 11px var(--mono);
+}
+.blockLine code {
+  text-align: right;
+  font-size: 11px;
+  color: #b6c6d6;
+}
+.blockLine small {
+  font-size: 10px;
+}
+.blockLine > div {
+  background: #182634;
+  position: relative;
+  height: 9px;
+  border-radius: 2px;
+}
+.blockLine > div:after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  height: 21px;
+  top: -6px;
+  width: 1px;
+  background: #526477;
+}
+.blockLine i {
+  position: absolute;
+  height: 100%;
+  border-radius: 2px;
+}
+.gridCard button {
+  width: 100%;
+  margin-top: auto;
+}
+.gridStudy details {
+  margin: 13px 0;
+}
+.gridStudy summary {
+  cursor: pointer;
+  color: #a6b9cd;
+  font-size: 12px;
+}
+.gridTable {
+  overflow: auto;
+}
+.gridStudy table {
+  width: 100%;
+  font: 12px var(--mono);
+  white-space: nowrap;
+  text-align: right;
+}
+.gridStudy td,
+.gridStudy th {
+  padding: 5px;
+}
+.gridCompute {
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+  flex-wrap: wrap;
+}
+.gridCompute > div {
+  flex: 1;
+  min-width: 220px;
+}
+.gridCompute b,
+.gridCompute small,
+.gridCompute progress {
+  display: block;
+}
+.gridCompute b {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.gridCompute progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.gridCompute label {
+  white-space: nowrap;
+  color: #c1d2e0;
+  font-size: 12px;
+}
+@media (max-width: 820px) {
+  .gridStudy article {
+    padding: 14px;
+  }
+  .gridPair > div {
+    flex-direction: column;
+    gap: 0;
+  }
+  .gridPair svg {
+    width: 100%;
+    max-height: 76px;
+  }
+  .gridLevels,
+  .gridHead,
+  .gridTools,
+  .gridVerdict > div {
+    flex-wrap: wrap;
+  }
+  .gridCard {
+    min-width: 200px;
+  }
+  .gridTools small {
+    margin: 0;
+    padding: 0;
+  }
+  .gridValues {
+    font-size: 13px;
+  }
+}
+@media (max-width: 540px) {
+  .gridCard {
+    min-width: 100%;
+  }
+  .gridHead button {
+    padding: 0 6px;
+    gap: 4px;
+  }
+  .gridHead .group {
+    flex-wrap: wrap;
+  }
+  .gridHead h2 {
+    font-size: 18px;
+  }
+  .gridLegend {
+    align-items: start;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .gridTools {
+    gap: 7px;
+  }
+  .gridTools input {
+    width: 88px;
+  }
+  .gridPair > div {
+    padding: 6px;
+  }
+  .gridPair {
+    align-items: stretch;
+    gap: 7px;
+  }
+  .gridPair select {
+    font-size: 11px;
+  }
+  .gridPair small {
+    font-size: 11px;
+  }
+  .gridVerdict > div {
+    gap: 5px;
+  }
+  .gridCompute > div {
+    min-width: 100%;
+  }
+}
