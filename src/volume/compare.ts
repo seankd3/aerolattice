@@ -6,6 +6,7 @@ export interface Run {
   setup: Setup;
   baseline?: Setup;
   resume: boolean;
+  restart?: import('./restart.ts').Restart;
 }
 export type WireFrame = Omit<Frame, 'mask'> & { mask?: Uint8Array };
 export type Reply = { frames: WireFrame[] } | { error: string };

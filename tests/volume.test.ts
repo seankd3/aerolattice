@@ -1,7 +1,8 @@
+import { shearWave } from '../src/cli/benchmark.ts';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { initial, domain, preset, voxelize, type Setup } from '../src/volume/model.ts';
+import { initial, preset, voxelize, type Setup } from '../src/volume/model.ts';
 import { Solver } from '../src/volume/solver.ts';
 import { Flow, volumeVTK } from '../src/volume/flow.ts';
 import { readSTL, exportShape } from '../src/volume/mesh.ts';
@@ -26,31 +27,7 @@ describe('3D D3Q19 kernel', { timeout: 60000 }, () => {
     }
   });
   it('diffuses a periodic shear wave along Z at the imposed viscosity', () => {
-    const c = { ...empty, re: 40 };
-    const s = new Solver(module, c, true);
-    const { nx, ny, nz, n, L } = domain(c);
-    const k = (2 * Math.PI) / nz;
-    const dx = [0, 1, -1, 0, 0, 0, 0, 1, -1, 1, -1, 1, -1, 1, -1, 0, 0, 0, 0];
-    const f = s.populations();
-    for (let z = 0; z < nz; z++) {
-      const u = 0.025 * Math.sin(k * z);
-      dx.forEach((a, q) => {
-        const w = q === 0 ? 1 / 3 : q < 7 ? 1 / 18 : 1 / 36;
-        const i = q * n + nx * ny * z;
-        f.fill(w * (1 + 3 * a * u + 4.5 * (a * u) ** 2 - 1.5 * u * u), i, i + nx * ny);
-      });
-    }
-    const amplitude = () =>
-      (Array.from({ length: nz }, (_, z) => s.field[4 * z * nx * ny] * Math.sin(k * z)).reduce(
-        (a, b) => a + b,
-      ) *
-        2) /
-      nz;
-    s.advance(10);
-    const start = amplitude();
-    s.advance(60);
-    const expected = Math.exp(((-c.speed * L) / c.re) * k * k * 60);
-    const measured = amplitude() / start;
+    const { start, expected, measured } = shearWave(module);
     console.log({ start, expected, measured });
     expect(start).toBeCloseTo(0.025, 3);
     expect(Math.abs(measured - expected)).toBeLessThan(0.001);

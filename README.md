@@ -1,10 +1,25 @@
 # AeroLattice
 
-[Open the workbench](https://seankd3.github.io/aerolattice/) · [Design experiments](ENGINEERING_DISCOVERIES.md) · [Raw campaign data](discoveries/campaign-results.json)
+[Open the workbench](https://seankd3.github.io/aerolattice/) · [Scientific CLI](docs/CLI.md) · [Design experiments](ENGINEERING_DISCOVERIES.md) · [Raw campaign data](discoveries/campaign-results.json)
 
 AeroLattice runs a **3D wind tunnel** and a [2D CFD workbench](https://seankd3.github.io/aerolattice/#2d) in the browser. The solver, imported parts and saved cases stay on your device. Switching workspaces or reloading the page ends the current simulation.
 
 ![Swept wing with streamlines integrated through the 3D velocity field](docs/screenshots/3d.png)
+
+## Automate a 3D study
+
+Run the [scientific CLI](docs/CLI.md) locally with Node 22 or newer and pnpm. Every command returns JSON. Use the schema for agent discovery, run an analytical check, then plan a search without starting the simulation.
+
+```sh
+pnpm install --frozen-lockfile
+./bin/aero schema
+./bin/aero benchmark
+./bin/aero optimize --case examples/wing.json --budget 7 --recheck standard --dry-run
+```
+
+Remove `--dry-run` and add `--events --out study` to run it. The [recorded search](discoveries/wing-search.json) shows why resolution matters. The two leading wings exchanged places on the finer grid. [Read the measurements](ENGINEERING_DISCOVERIES.md#3d-wing-search) or import [the leading case](examples/wing-06.json) into the browser.
+
+Use **Import** for STL, JSON inputs or a .aero restart. **Export** can send a single built-in simulation back to the CLI. The checkpoint preserves the field, force history and solver state. A JSON case saves only inputs. The CLI supports probes, slices, grid studies, controlled comparisons, parameter sweeps, quality limits and offline reanalysis.
 
 ## Fly through a wake
 
@@ -12,7 +27,7 @@ AeroLattice runs a **3D wind tunnel** and a [2D CFD workbench](https://seankd3.g
 2. The opening view colors the smooth model by estimated **Pressure Cp**. Choose **No surface** to hide the wake. Turn on **Slice**, select **X** and move the plane behind the wing. Click the plane to read a cell. Try **Streamwise curl** and **Front** to see rotation in the wake.
 3. Edit the angle, sweep, span, thickness or tip rise. Under **Wing profile**, change the camber, tip washout or tip chord. Each edit starts a new run. **Voxels** shows the solid cells used by the solver. Thin features can disappear on the draft grid.
 4. Open **Wingtip study** to compare three tip heights on the same wing. Explore the supplied runs on two grids, or run your own. Click a result to load it. Download the settings and measurements as JSON.
-5. **Import STL** accepts closed ASCII and binary meshes up to 8 MB and 100,000 triangles. Orient the part with X downstream, Y up and Z across the tunnel. Imports are centered and uniformly fitted. Inspect the voxels because the scanline check cannot detect every mesh defect.
+5. **Import** accepts closed ASCII and binary meshes up to 8 MB and 100,000 triangles. Orient the part with X downstream, Y up and Z across the tunnel. Imports are centered and uniformly fitted. Inspect the voxels because the scanline check cannot detect every mesh defect.
 6. **Save** stores the inputs for built-in models in this browser. **Export** writes the surface as STL, the current view as PNG, up to 240 sampled readings as CSV or a binary VTK volume with velocity, density, Cp, normalized Q and the solid mask. VTK uses cell centers in lattice units, starting at the first cell. STL uses standard-grid units. Importing an exported part fits it to the import envelope again.
 
 ## Compare designs in 3D

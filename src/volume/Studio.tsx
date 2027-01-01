@@ -1,3 +1,6 @@
+import { caseData, parseCase, controls, bounds } from './case.ts';
+import { kernelId } from './compile.ts';
+import { unpack } from './restart.ts';
 import { useEffect, useMemo, useRef, useState, useLayoutEffect } from 'react';
 import {
   Box,
@@ -230,29 +233,6 @@ function Probe({
   );
 }
 
-const controls: [
-  keyof Pick<
-    Setup,
-    'pitch' | 'sweep' | 'span' | 'rise' | 'thickness' | 'camber' | 'twist' | 'taper' | 'speed' | 're'
-  >,
-  string,
-  number,
-  number,
-  number,
-  string,
-][] = [
-  ['pitch', 'Angle of attack', -14, 18, 0.5, '°'],
-  ['sweep', 'Sweep', 0, 40, 1, '°'],
-  ['span', 'Span', 20, 52, 1, ''],
-  ['rise', 'Tip rise', 0, 10, 0.5, ''],
-  ['thickness', 'Thickness', 12, 28, 1, '%'],
-  ['camber', 'Camber', -3, 7, 0.5, '%'],
-  ['twist', 'Tip washout', -6, 12, 0.5, '°'],
-  ['taper', 'Tip chord', 30, 100, 1, '%'],
-  ['re', 'Reynolds number', 40, 600, 10, ''],
-  ['speed', 'Inlet speed', 0.035, 0.095, 0.005, ''],
-];
-
 export default function Studio() {
   const [run, setRun] = useState<Run>({ setup: initial, resume: true });
   const c = run.setup,
@@ -264,8 +244,9 @@ export default function Studio() {
   const [batch, setBatch] = useState(4);
   const [study, setStudy] = useState(false);
   const [exporting, show] = useState(false);
+  const [packing, setPacking] = useState(false);
   const running = playing && !study && !exporting;
-  const { flow, baseline, error, step } = useVolume(run, running, batch);
+  const { flow, baseline, error, step, checkpoint } = useVolume(run, running, batch);
   const [opts, set] = useState(defaults);
   const [point, pick] = useState<[number, number] | null>(null);
   const [focus, setFocus] = useState(false);
@@ -281,7 +262,7 @@ export default function Studio() {
   const count = useMemo(() => mask?.reduce((a, b) => a + b, 0), [mask]);
   const change = (patch: Partial<Setup>) => {
     notify('');
-    setRun({ ...run, setup: { ...c, ...patch }, resume: false });
+    setRun({ baseline: run.baseline, setup: { ...c, ...patch }, resume: false });
   };
   const edit = (patch: Partial<Options>) => set((prev) => ({ ...prev, ...patch }));
   const load = (setup: Setup, resume = false) => {
@@ -357,19 +338,37 @@ export default function Studio() {
       notify('Storage unavailable.');
     }
   };
-  const importSTL = async (f: File) => {
+  const importModel = async (f: File) => {
     try {
+      if (/\.aero$/i.test(f.name)) {
+        if (f.size > 64000000) throw Error('Checkpoint too large.');
+        const restart = await unpack(await f.arrayBuffer(), await kernelId());
+        play(false);
+        pick(null);
+        setMode('wipe');
+        setRun({ setup: restart.setup, restart, resume: false });
+        notify('Checkpoint loaded. Press Run to continue.');
+        return;
+      }
+      if (/\.json$/i.test(f.name)) {
+        if (f.size > 100000) throw Error('Choose a case.json file.');
+        const setup = parseCase(JSON.parse(await f.text()));
+        if (setup.body === 'stl') throw Error('Import the original STL instead.');
+        load(setup);
+        return;
+      }
       const mesh = await readSTL(f);
       load({ ...preset('stl'), file: mesh });
     } catch (e) {
       notify(e instanceof Error ? e.message : 'Could not open STL.');
     }
   };
-  const slider = ([key, label, min, max, increment, unit]: (typeof controls)[number]) => {
+  const slider = ([key, title, , , increment, suffix]: (typeof controls)[number]) => {
+    let label: string = title,
+      unit: string = suffix;
+    const [min, max] = bounds(c.body, key);
     if (key === 'thickness' && c.body !== 'wing') {
       label = 'Diameter';
-      min = 8;
-      max = 22;
       unit = '';
     }
     const value = c[key] ?? Number(wingDefaults[key]);
@@ -455,16 +454,16 @@ export default function Studio() {
             hidden
             ref={file}
             type="file"
-            accept=".stl"
+            accept=".stl,.json,.aero"
             onChange={(e) => {
               const f = e.target.files?.[0];
-              if (f) void importSTL(f);
+              if (f) void importModel(f);
               e.target.value = '';
             }}
           />
-          <button title="Import STL" onClick={() => file.current?.click()}>
+          <button title="Import STL, JSON case or .aero checkpoint" onClick={() => file.current?.click()}>
             <Import />
-            <span>Import STL</span>
+            <span>Import</span>
           </button>
           <button title="Save setup" onClick={save}>
             <Save />
@@ -853,6 +852,44 @@ export default function Studio() {
           <p>
             {presets[c.body]} · Re {c.re} · {grids[c.grid].join(' × ')}
           </p>
+          {!c.file && !run.baseline && (
+            <button
+              className="wide"
+              disabled={packing || !reading?.step || !!error}
+              onClick={async () => {
+                setPacking(true);
+                try {
+                  const { bytes, step } = await checkpoint();
+                  saveFile(
+                    new Blob([bytes], { type: 'application/octet-stream' }),
+                    'aerolattice-' + c.body + '-' + step + '.aero',
+                  );
+                } catch (e) {
+                  show(false);
+                  notify(e instanceof Error ? e.message : 'Checkpoint export failed.');
+                } finally {
+                  setPacking(false);
+                }
+              }}
+            >
+              <Save />
+              {packing ? 'Saving…' : 'Resume in CLI · .aero'}
+            </button>
+          )}
+          {!c.file && (
+            <button
+              className="wide"
+              onClick={() =>
+                saveFile(
+                  new Blob([JSON.stringify(caseData(c), null, 2)], { type: 'application/json' }),
+                  name + '.json',
+                )
+              }
+            >
+              <Download />
+              {run.baseline ? 'B · ' : ''}CLI case · JSON
+            </button>
+          )}
           <button
             className="wide"
             disabled={!flow}

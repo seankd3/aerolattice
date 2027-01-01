@@ -1,5 +1,25 @@
 # Design experiments
 
+## 3D wing search
+
+The [ten runs](discoveries/wing-search.json) include a starting wing, six alternatives and three rechecks. The two best challengers **changed order** on the standard grid. The search maximized the ratio of mean lift to mean drag subject to mean Cl ≥ 0.12. Two draft cases missed the floor. No drift or flux gates were applied.
+
+| Wing | Draft L/D | Standard L/D | Standard Cl | Standard Cd | First half L/D | Second half L/D |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Starting wing | 0.2894 | 0.3470 | 0.1916 | 0.5521 | 0.3535 | 0.3406 |
+| 05 | **0.3537** | 0.3783 | 0.2268 | 0.5995 | 0.3838 | 0.3726 |
+| 06 | 0.3437 | **0.3955** | 0.2302 | 0.5819 | 0.4072 | 0.3838 |
+
+[Wing 06](examples/wing-06.json) combines 31° sweep, 3 units of tip rise, 1.5% camber, −6° washout and 22% thickness. Its lift-to-drag ratio on the standard grid was 14.0% higher than the starting wing's. Both lift and drag increased. The result is specific to this screen. Both finalists reached the washout bound. The ordering changed across grids, and the ratio fell during the measurement window in all three rechecks. Test longer runs, a larger tunnel, finer meshes and independent data before drawing physical conclusions.
+
+The study held span, chord, taper, root incidence, inlet speed and Reynolds number fixed. It used the scales and windows below. The last two columns split the standard measurement window into two 256-step intervals. The archive retains the consecutive 32-step readings in the measurement window. The command below also saves every instantaneous force step.
+
+```sh
+./bin/aero optimize --case examples/wing.json --budget 7 --seed 17 --goal efficiency \
+  --min-lift 0.12 --recheck standard --out wing-search
+./bin/aero analyze --from wing-search --index 9 --blocks 2
+```
+
 ## 3D swept wing at Re 140
 
 The [six recorded simulations](discoveries/wingtips.json) compare three tip heights. The flat tip gave the highest ratio of mean lift to mean drag on both grids. The raised tips had less lift and more drag at this angle. This does not imply that raising a wingtip generally hurts efficiency.

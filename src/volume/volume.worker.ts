@@ -1,4 +1,5 @@
-import { compileKernel } from './compile.ts';
+import { pack, restore } from './restart.ts';
+import { compileKernel, kernelId } from './compile.ts';
 import { Solver, type Reading } from './solver.ts';
 import { checkpoint, reference, type Run, type WireFrame } from './compare.ts';
 import wing from './wing.json';
@@ -23,6 +24,12 @@ async function start(run: Run) {
   const ref = reference(run);
   const setups = run.baseline ? [run.setup, ref] : [run.setup];
   cases = setups.map((c) => ({ solver: new Solver(module, c, false, ref), history: [] }));
+  if (run.restart) {
+    restore(cases[0].solver, run.restart);
+    cases[0].history = run.restart.history;
+    warm = true;
+    return;
+  }
   const names = setups.map(checkpoint);
   if (!run.resume || !names.every((n) => n !== undefined)) return;
   // Validate the entire pair before changing either solver. If one download
@@ -53,18 +60,37 @@ async function start(run: Run) {
   }
 }
 
-onmessage = async ({ data }: MessageEvent<number | Run>) => {
+onmessage = async ({ data }: MessageEvent<number | Run | MessagePort>) => {
+  if (data instanceof MessagePort) {
+    try {
+      const { solver, history } = cases[0];
+      const id = await kernelId();
+      const step = solver.step;
+      if (history.at(-1)?.step !== step) throw Error('The solver advanced. Pause and try again.');
+      const bytes = await pack(
+        solver,
+        history.filter((r) => r.step > 0),
+        id,
+      );
+      data.postMessage({ bytes, step }, [bytes.buffer]);
+    } catch (e) {
+      data.postMessage({ error: e instanceof Error ? e.message : 'Could not export checkpoint.' });
+    } finally {
+      data.close();
+    }
+    return;
+  }
   try {
     const init = typeof data !== 'number';
     if (init) await start(data);
-    const count = init ? (warm ? 1 : 0) : data;
+    const count = init ? (warm && !data.restart ? 1 : 0) : data;
     const transfer: ArrayBuffer[] = [];
     const frames: WireFrame[] = cases.map((entry) => {
       const { solver } = entry;
       const before = performance.now();
       const reading = count
         ? solver.advance(count)
-        : {
+        : (entry.history.at(-1) ?? {
             step: 0,
             cd: 0,
             cl: 0,
@@ -74,9 +100,9 @@ onmessage = async ({ data }: MessageEvent<number | Run>) => {
             rawCs: 0,
             fluxError: 0,
             maxSpeed: solver.setup.speed,
-          };
+          });
       const rate = (count * 1000) / Math.max(0.01, performance.now() - before);
-      entry.history = [...entry.history.slice(-239), reading];
+      if (count || !entry.history.length) entry.history = [...entry.history.slice(-239), reading];
       const field = solver.field.slice(),
         mask = init ? solver.mask.slice() : undefined;
       transfer.push(field.buffer);

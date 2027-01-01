@@ -15,7 +15,8 @@
     "optimize": "tsx scripts/run-design-campaigns.ts",
     "wasm": "sh scripts/wasm.sh",
     "wing": "tsx scripts/wing.ts",
-    "tips": "tsx scripts/tips.ts"
+    "tips": "tsx scripts/tips.ts",
+    "aero": "node bin/aero"
   },
   "dependencies": {
     "lucide-react": "^0.475.0",
@@ -34,5 +35,8 @@
     "typescript": "^5.7.3",
     "vite": "^6.1.0",
     "vitest": "^3.0.5"
+  },
+  "bin": {
+    "aero": "bin/aero"
   }
 }

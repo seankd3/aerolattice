@@ -4,6 +4,7 @@ import { Flow } from './flow.ts';
 
 export function useVolume(run: Run, playing: boolean, batch: number) {
   const [result, setResult] = useState<{ run: Run; flow: Flow; baseline?: Flow }>();
+  const current = useRef<Worker | undefined>(undefined);
   const [error, setError] = useState('');
   const control = useRef({ playing, batch, singles: 0, wake: () => {} });
   useEffect(() => {
@@ -30,6 +31,7 @@ export function useVolume(run: Run, playing: boolean, batch: number) {
     const timer = setTimeout(
       () => {
         worker = new Worker(new URL('./volume.worker.ts', import.meta.url), { type: 'module' });
+        current.current = worker;
         worker.onmessage = ({ data }: MessageEvent<Reply>) => {
           if ('error' in data) {
             setError(data.error);
@@ -51,6 +53,7 @@ export function useVolume(run: Run, playing: boolean, batch: number) {
     return () => {
       clearTimeout(timer);
       cancelAnimationFrame(raf);
+      current.current = undefined;
       worker?.terminate();
       state.wake = () => {};
     };
@@ -63,6 +66,22 @@ export function useVolume(run: Run, playing: boolean, batch: number) {
     baseline: result?.run === run ? result.baseline : undefined,
     flow: result?.run === run ? result.flow : undefined,
     error,
+    checkpoint: () =>
+      new Promise<{ bytes: Uint8Array<ArrayBuffer>; step: number }>((resolve, reject) => {
+        if (!current.current) return reject(Error('Solver unavailable.'));
+        const { port1, port2 } = new MessageChannel();
+        const timer = setTimeout(() => {
+          port1.close();
+          reject(Error('Checkpoint timed out.'));
+        }, 30000);
+        port1.onmessage = ({ data }) => {
+          clearTimeout(timer);
+          port1.close();
+          if (data.error) reject(Error(data.error));
+          else resolve(data);
+        };
+        current.current.postMessage(port2, [port2]);
+      }),
     step: () => {
       control.current.singles++;
       control.current.wake();

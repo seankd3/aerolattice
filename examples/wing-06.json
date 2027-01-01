@@ -1,0 +1,14 @@
+{
+  "body": "wing",
+  "grid": "standard",
+  "pitch": 9,
+  "sweep": 31,
+  "span": 44,
+  "rise": 3,
+  "thickness": 22,
+  "camber": 1.5,
+  "twist": -6,
+  "taper": 46,
+  "re": 140,
+  "speed": 0.075
+}
