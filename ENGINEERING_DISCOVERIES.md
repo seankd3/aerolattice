@@ -1,4 +1,22 @@
-# Four design experiments
+# Design experiments
+
+## 3D swept wing at Re 140
+
+The [six recorded simulations](discoveries/wingtips.json) compare three tip heights. The flat tip gave the highest ratio of mean lift to mean drag on both grids. The raised tips had less lift and more drag at this angle. This does not imply that raising a wingtip generally hurts efficiency.
+
+| Tip rise | Draft Cd | Draft Cl | Draft L/D | Standard Cd | Standard Cl | Standard L/D |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | 0.5148 | 0.1689 | 0.3281 | 0.5363 | 0.2044 | 0.3811 |
+| 4 | 0.5493 | 0.1589 | 0.2894 | 0.5521 | 0.1916 | 0.3470 |
+| 8 | 0.5610 | 0.1334 | 0.2378 | 0.5873 | 0.1717 | 0.2923 |
+
+Each wing had 26° quarter-chord sweep, 9° root incidence, 3° washout, a 44-unit span and a 22-unit root chord. The centerline rises by the tip height times the sixth power of fractional semi-span. Only that height changed. All runs started in uniform flow at 0.075 lattice units per step. The draft grid used 66 × 27 × 45 cells and 1,536 steps. The standard grid used 88 × 36 × 60 cells and 2,048 steps. The averages cover the final quarter of each run (t* from about 5.24 to 6.98).
+
+The ranking held in both halves of the measurement window. However, for the flat tip on the standard grid, L/D decreased from 0.3865 in the first half to 0.3757 in the second. Moving from draft to standard also changed the full-window result considerably. The thin tips span just a few cells, and the tunnel has periodic side boundaries. Longer runs, a larger domain and finer meshes are needed to assess convergence.
+
+Run [the study script](scripts/tips.ts) with `pnpm tips` or open **Wingtip study** in the [3D tunnel](https://seankd3.github.io/aerolattice/). Each saved sample has the mean force coefficients over 32 consecutive steps as well as the last instantaneous reading.
+
+## 2D design searches
 
 The [recorded runs](discoveries/campaign-results.json) are short numerical screens. Each compares a baseline and a candidate on the same evaluation grid after a search on a coarser grid. The scores guide follow-up work. They do not establish physical performance, novelty or grid convergence.
 

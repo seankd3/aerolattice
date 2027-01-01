@@ -1,3 +1,4 @@
+import { Brand } from './Mode.tsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
@@ -267,12 +268,7 @@ export function App() {
   return (
     <div className={'app' + (focus ? ' focus' : '')}>
       <header>
-        <div className="brand">
-          <svg viewBox="0 0 40 32" aria-hidden="true">
-            <path d="M1 27 17 4H25L9 27Zm12 0L27 7 30 14 21 27Zm12 0 7-10 5 10Z" fill="currentColor" />
-          </svg>
-          AeroLattice
-        </div>
+        <Brand mode="2D" />
         <div className="transport">
           <button className="primary" title="Space to play or pause" onClick={() => play(!running)}>
             {running ? <Pause /> : <Play />}

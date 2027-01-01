@@ -2,24 +2,49 @@
 
 [Open the workbench](https://seankd3.github.io/aerolattice/) · [Design experiments](ENGINEERING_DISCOVERIES.md) · [Raw campaign data](discoveries/campaign-results.json)
 
-A two-dimensional wind tunnel, channel and cavity simulator that runs in your browser. Edit geometry, compare flow fields and test candidate designs. Computation and saved cases stay on your device.
+AeroLattice runs a **3D wind tunnel** and a [2D CFD workbench](https://seankd3.github.io/aerolattice/#2d) in the browser. The solver, imported parts and saved cases stay on your device. Switching workspaces or reloading the page ends the current simulation.
+
+![Swept wing with streamlines integrated through the 3D velocity field](docs/screenshots/3d.png)
+
+## Fly through a wake
+
+1. Drag to orbit, scroll or pinch to zoom and use **F** to fit the tunnel. The opening swept wing resumes from step 2,400. **Reset** starts with uniform flow. The solver can also run from scratch if the optional 11 MB restart is unavailable.
+2. Select **Pressure Cp** to estimate pressure on the smooth model. Turn on **Slice**, select **X** and move the plane behind the wing. Click the plane to read a cell. Try **Streamwise curl** and **Front** to see rotation in the wake.
+3. Edit the angle, sweep, span, thickness or tip rise. Each edit starts a new run. **Voxels** shows the solid cells used by the solver. Thin features can disappear on the draft grid.
+4. Open **Wingtip study** to compare three tip heights on the same wing. Explore the supplied runs on two grids, or run your own. Click a result to load it. Download the settings and measurements as JSON.
+5. **Import STL** accepts closed ASCII and binary meshes up to 8 MB and 100,000 triangles. Orient the part with X downstream, Y up and Z across the tunnel. Imports are centered and uniformly fitted. Inspect the voxels because the scanline check cannot detect every mesh defect.
+6. **Save** stores the inputs for built-in models in this browser. **Export** writes the surface as STL, the current view as PNG, up to 240 sampled readings as CSV or a binary VTK volume with velocity, density, Cp and the solid mask. VTK uses cell centers in lattice units, starting at the first cell. STL uses standard-grid units. Importing an exported part fits it to the import envelope again.
+
+![Near-surface pressure and a movable cross-section through the wing wake](docs/screenshots/pressure.png)
+
+## How the 3D tunnel works
+
+- The [D3Q19 kernel](src/volume/lattice.c) runs in WebAssembly on a worker. It uses single-precision distributions, two relaxation times, halfway bounce-back and momentum exchange. The inlet prescribes incoming equilibrium populations. The outlet extrapolates incoming populations. The four lateral faces are periodic. WebGL 2 renders the field.
+- The grid ranges from 66 × 27 × 45 to 132 × 54 × 90. The reference length L is the wing root chord, sphere diameter, pod length or a fixed 32 standard cells for imports. Viscosity is U L / Re. Dimensionless time is step × U / L. MLUPS measures millions of lattice site updates per second in the solver and excludes rendering.
+- Drag, lift and side force are along X, Y and Z. Divide force by ½ U² A at unit reference density. A is the wing planform, a circle based on the sphere or pod diameter parameter, or L² for imports. The display averages the latest 32 steps or all steps so far. CSV also includes the instantaneous value at each sampled step. Flux imbalance is inlet minus outlet mass flow divided by nominal inlet mass flow. Startup marks t* < 3. Later readings can still change.
+- Streamlines integrate the instantaneous velocity field using midpoint steps. The colored pulses illustrate travel along each curve. The smooth surface uses a weighted estimate from neighboring fluid cells. Cp uses a density reference of one. Vorticity uses centered differences, including zero velocity at solids. Colors clip at the legend limits.
+- The [3D tests](tests/volume.test.ts) check equilibrium, viscous decay along the span, sphere symmetry, force sampling, restart continuity, mesh exchange and volume output. The shear wave retained 0.977124 of its amplitude over 60 steps against an analytical 0.977234. This checks diffusion in a periodic box. It does not establish wing force accuracy.
+
+Use this for exploring designs. Blockage, periodic neighbors, outlet reflections, transient forces and the stair-stepped solid boundary all matter. The 3D solver has no turbulence model. Check grid and domain sensitivity, averaging windows and independent measurements before making engineering decisions.
+
+## 2D workbench
 
 ![A developed cylinder wake, instantaneous forces and sampled velocity profile](docs/screenshots/wake.png)
 
-## Try a controlled experiment
+### Try a controlled experiment
 
-1. Open **Library → Slotted CST Wing**. Choose **Compare → Baseline NACA 0012**. Both shapes start from uniform flow using the working case's grid, fluid settings, direction and reference length.
+1. Switch to **2D**. Open **Library → Slotted CST Wing**. Choose **Compare → Baseline NACA 0012**. Both shapes start from uniform flow using the working case's grid, fluid settings, direction and reference length.
 2. Drag the white handle to compare A and B on one color scale. Click the field to pin a probe. The probe reads both simulations at the same cell. The slice tool moves the velocity profile.
 3. Change the flap deflection. A keeps its original geometry. Both runs restart together, so a chart cannot mix measurements from different settings. The history selector shows drag, lift or pressure loss. The reported difference averages the last 120 paired samples at most, excluding step zero. Keep steps per frame constant for uniform sampling.
 4. Use **Save** to keep B's inputs, including painted obstacles, in local browser storage. Reopening starts a new simulation. **Export** saves a PNG, the latest 600 sampled readings per case, or one row per grid cell in CSV. Coordinates start at the lower left.
 
-## Studies
+### Studies
 
 On a wing, **Studies → Angle sweep** evaluates six angles independently, from −4° to 16°. Each row averages lift and drag over the final quarter of the run, sampled every four steps. L/D uses the ratio of those means when drag is positive. Select a row to apply the angle or export the table.
 
 Four seeded evolutionary searches explore slotted wings, bluff-body fairings, Tesla valves and pin fins. The panel identifies the starting geometry and grid. Studies run in a separate CPU worker. Canceling terminates the study. A finished study waits for you to load a result. Changes to the input design discard the active study.
 
-## Reading the results
+### Reading the results
 
 - The opening cylinder resumes from a [CPU restart](scripts/wake.ts) at step 9,040. Reset starts from uniform flow. The moving-lid cavity starts at rest. Space toggles playback outside form controls.
 - The solver uses D2Q9 two-relaxation-time lattice Boltzmann collision, optional Smagorinsky viscosity, bounce-back at solids, and momentum exchange for body forces. WebGPU runs when available. Choose CPU to use the reference implementation. The interface, simulation and study have separate execution threads.
@@ -42,9 +67,11 @@ pnpm test
 pnpm bench
 ```
 
-`pnpm wake` regenerates the opening restart and sampled history. `pnpm optimize` reruns four historical design searches and writes the campaign JSON.
+The compiled 3D kernel is checked in. Run `pnpm wasm` with Clang and wasm-ld to rebuild it. After kernel or preset changes, use `pnpm wing` to regenerate the 3D restart and `pnpm tips` for the [matched wingtip experiments](discoveries/wingtips.json). The experiments average consecutive 32-step blocks over the last quarter of each run. Grid spacing and step count scale together to match dimensionless time.
 
-## CPU checks
+`pnpm wake` regenerates the 2D restart and sampled history. `pnpm optimize` reruns four historical design searches and writes the campaign JSON.
+
+## 2D CPU checks
 
 | Case | Observation |
 | --- | --- |
