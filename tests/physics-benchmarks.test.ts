@@ -1,9 +1,19 @@
+import { setImmediate } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
 import { LbmCpuSolver } from '../src/cfd/lbm-cpu.ts';
 import { rasterizeGeometries } from '../src/cfd/geometry.ts';
 
+// Let Vitest exchange status messages even on a busy host. Diagnostics at
+// chunk boundaries only read the flow and never modify the distributions.
+async function advance(solver: LbmCpuSolver, steps: number) {
+  for (let left = steps; left > 0; left -= 100) {
+    solver.step(Math.min(left, 100));
+    await setImmediate();
+  }
+}
+
 describe('AeroLattice D2Q9 TRT + LES Physics Benchmarks', { timeout: 120000 }, () => {
-  it('reproduces analytical Poiseuille parabolic velocity profile within 3% L2 error', () => {
+  it('reproduces analytical Poiseuille parabolic velocity profile within 3% L2 error', async () => {
     const nx = 100;
     const ny = 34;
     const solver = new LbmCpuSolver({
@@ -16,7 +26,7 @@ describe('AeroLattice D2Q9 TRT + LES Physics Benchmarks', { timeout: 120000 }, (
       smagorinskyC: 0,
     });
 
-    solver.step(1400);
+    await advance(solver, 1400);
 
     // Measure velocity profile near outlet (x = 75% of channel, fully developed)
     const xProbe = Math.floor(nx * 0.75);
@@ -42,8 +52,8 @@ describe('AeroLattice D2Q9 TRT + LES Physics Benchmarks', { timeout: 120000 }, (
     expect(relL2).toBeLessThan(0.03);
   });
 
-  it('captures symmetric NACA 0012 zero-lift at 0° and antisymmetric lift at ±8°', () => {
-    const runAirfoil = (aoaDeg: number) => {
+  it('captures symmetric NACA 0012 zero-lift at 0° and antisymmetric lift at ±8°', async () => {
+    const runAirfoil = async (aoaDeg: number) => {
       const nx = 140;
       const ny = 70;
       const solver = new LbmCpuSolver({
@@ -62,13 +72,13 @@ describe('AeroLattice D2Q9 TRT + LES Physics Benchmarks', { timeout: 120000 }, (
       );
       solver.setCellMask(mask);
       solver.resetFields();
-      solver.step(700);
+      await advance(solver, 700);
       return solver.getTelemetry();
     };
 
-    const t0 = runAirfoil(0);
-    const tPos = runAirfoil(8);
-    const tNeg = runAirfoil(-8);
+    const t0 = await runAirfoil(0);
+    const tPos = await runAirfoil(8);
+    const tNeg = await runAirfoil(-8);
 
     expect(Math.abs(t0.cl)).toBeLessThan(0.05);
     expect(t0.cd).toBeGreaterThan(0.05);
@@ -79,7 +89,7 @@ describe('AeroLattice D2Q9 TRT + LES Physics Benchmarks', { timeout: 120000 }, (
     expect(tPos.ld).toBeGreaterThan(1.5);
   });
 
-  it('reproduces cylinder cross-flow drag and Kármán vortex shedding at Re=120', () => {
+  it('reproduces cylinder cross-flow drag and Kármán vortex shedding at Re=120', async () => {
     const nx = 150;
     const ny = 68;
     const solver = new LbmCpuSolver({
@@ -101,13 +111,14 @@ describe('AeroLattice D2Q9 TRT + LES Physics Benchmarks', { timeout: 120000 }, (
     solver.resetFields();
 
     // Run until vortex street saturates, then sample pure periodic shedding
-    solver.step(1700);
+    await advance(solver, 1700);
     let cdSum = 0;
     let clMin = Infinity;
     let clMax = -Infinity;
     const samples = 200;
     for (let i = 0; i < samples; i++) {
       solver.step(4);
+      if (i % 25 === 0) await setImmediate();
       const t = solver.getTelemetry();
       cdSum += t.cd;
       if (t.cl < clMin) clMin = t.cl;
@@ -124,7 +135,7 @@ describe('AeroLattice D2Q9 TRT + LES Physics Benchmarks', { timeout: 120000 }, (
     expect(st).toBeLessThan(0.24);
   });
 
-  it('reproduces lid-driven cavity primary vortex recirculation (Ghia et al. Re=100)', () => {
+  it('reproduces lid-driven cavity primary vortex recirculation (Ghia et al. Re=100)', async () => {
     const n = 64;
     const solver = new LbmCpuSolver({
       nx: n,
@@ -135,7 +146,7 @@ describe('AeroLattice D2Q9 TRT + LES Physics Benchmarks', { timeout: 120000 }, (
       boundaryMode: 'lid-cavity',
       smagorinskyC: 0,
     });
-    solver.step(1500);
+    await advance(solver, 1500);
 
     const midX = Math.floor(n / 2);
     const uTop = solver.ux[(n - 2) * n + midX] / 0.08;
@@ -150,7 +161,7 @@ describe('AeroLattice D2Q9 TRT + LES Physics Benchmarks', { timeout: 120000 }, (
     expect(uMin).toBeGreaterThan(-0.32);
   });
 
-  it('stays finite for 600 steps at high Re=5000 with Smagorinsky LES active', () => {
+  it('stays finite for 600 steps at high Re=5000 with Smagorinsky LES active', async () => {
     const nx = 140;
     const ny = 70;
     const solver = new LbmCpuSolver({
@@ -169,7 +180,7 @@ describe('AeroLattice D2Q9 TRT + LES Physics Benchmarks', { timeout: 120000 }, (
     );
     solver.setCellMask(mask);
     solver.resetFields();
-    solver.step(600);
+    await advance(solver, 600);
 
     const t = solver.getTelemetry();
     expect(Number.isFinite(t.cd)).toBe(true);
