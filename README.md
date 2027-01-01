@@ -9,13 +9,27 @@ AeroLattice runs a **3D wind tunnel** and a [2D CFD workbench](https://seankd3.g
 ## Fly through a wake
 
 1. Drag to orbit, scroll or pinch to zoom and use **F** to fit the tunnel. The opening swept wing resumes from step 2,400. **Reset** starts with uniform flow. The solver can also run from scratch if the optional 11 MB restart is unavailable.
-2. Select **Pressure Cp** to estimate pressure on the smooth model. Turn on **Slice**, select **X** and move the plane behind the wing. Click the plane to read a cell. Try **Streamwise curl** and **Front** to see rotation in the wake.
-3. Edit the angle, sweep, span, thickness or tip rise. Each edit starts a new run. **Voxels** shows the solid cells used by the solver. Thin features can disappear on the draft grid.
+2. The opening view colors the smooth model by estimated **Pressure Cp**. Choose **No surface** to hide the wake. Turn on **Slice**, select **X** and move the plane behind the wing. Click the plane to read a cell. Try **Streamwise curl** and **Front** to see rotation in the wake.
+3. Edit the angle, sweep, span, thickness or tip rise. Under **Wing profile**, change the camber, tip washout or tip chord. Each edit starts a new run. **Voxels** shows the solid cells used by the solver. Thin features can disappear on the draft grid.
 4. Open **Wingtip study** to compare three tip heights on the same wing. Explore the supplied runs on two grids, or run your own. Click a result to load it. Download the settings and measurements as JSON.
 5. **Import STL** accepts closed ASCII and binary meshes up to 8 MB and 100,000 triangles. Orient the part with X downstream, Y up and Z across the tunnel. Imports are centered and uniformly fitted. Inspect the voxels because the scanline check cannot detect every mesh defect.
-6. **Save** stores the inputs for built-in models in this browser. **Export** writes the surface as STL, the current view as PNG, up to 240 sampled readings as CSV or a binary VTK volume with velocity, density, Cp and the solid mask. VTK uses cell centers in lattice units, starting at the first cell. STL uses standard-grid units. Importing an exported part fits it to the import envelope again.
+6. **Save** stores the inputs for built-in models in this browser. **Export** writes the surface as STL, the current view as PNG, up to 240 sampled readings as CSV or a binary VTK volume with velocity, density, Cp, normalized Q and the solid mask. VTK uses cell centers in lattice units, starting at the first cell. STL uses standard-grid units. Importing an exported part fits it to the import envelope again.
 
-![Near-surface pressure and a movable cross-section through the wing wake](docs/screenshots/pressure.png)
+## Compare designs in 3D
+
+1. Choose **Compare**. From the opening wing you get a flat reference tip (A) and the raised tip (B) at step 2,401. This downloads another 11 MB restart on demand. If either restart is unavailable, both cases start together from uniform flow. On a custom model, the current geometry becomes A and B starts as a copy.
+2. Edit B or import a new STL. Both solvers restart together. A keeps its geometry. The working grid, inlet speed and Reynolds setting apply to both cases. A sets the reference length for viscosity, dimensionless time and curl, and the area for force coefficients. This makes the force comparison consistent even if B has a different span. Exiting comparison starts a new B run with its own reference values.
+3. Drag the divider while rotating or zooming. Both views share the same camera. The dashed orange trace shows A and the solid teal trace shows B. Hover over a chart to inspect the same step across all four measurements. Use **Pin B** to make the candidate the reference for another experiment.
+4. Choose **Difference** for B minus A. Select **Speed / U** and **Front** to examine the wake. The plane omits cells inside either model. Its summary gives two area means and the largest absolute cell difference. Click the plane for both local values and their signed difference. The slice CSV preserves cell coordinates, values and solid masks. Blank entries indicate excluded samples.
+5. **Export** offers both volume files and a CSV with paired force histories, reference dimensions and deltas. A single 32-step mean can change as the wake develops. Compare longer windows at multiple resolutions before choosing a design.
+
+![Same-time speed difference behind two wings, with a probe and paired charts](docs/screenshots/difference.png)
+
+### Read the flow surfaces
+
+- **Wake** draws the contour where downstream velocity divided by inlet speed equals the slider value. It includes low-speed regions around the body. Interpolation uses zero velocity in solids. This is a velocity threshold, independent of the color scale on the streamlines.
+- **Vortices** draws a positive Q threshold. Q* is −½ trace((∇u)²) × (L/U)². Positive values indicate local rotation exceeding strain. The solver uses centered differences and wraps the periodic axes. At the open faces and on stencils touching solids the diagnostic is set to zero. Near those boundaries the contour can be truncated. A contour alone does not establish a coherent vortex.
+- The [surface tests](tests/compare.test.ts) check solid rotation, pure shear, planar strain, and interpolation on a known plane. They also check the reference scaling and paired exports.
 
 ## How the 3D tunnel works
 
@@ -67,7 +81,7 @@ pnpm test
 pnpm bench
 ```
 
-The compiled 3D kernel is checked in. Run `pnpm wasm` with Clang and wasm-ld to rebuild it. After kernel or preset changes, use `pnpm wing` to regenerate the 3D restart and `pnpm tips` for the [matched wingtip experiments](discoveries/wingtips.json). The experiments average consecutive 32-step blocks over the last quarter of each run. Grid spacing and step count scale together to match dimensionless time.
+The compiled 3D kernel is checked in. Run `pnpm wasm` with Clang and wasm-ld to rebuild it. After kernel or preset changes, use `pnpm wing` and `pnpm wing --flat` to regenerate the two 3D restarts and `pnpm tips` for the [matched wingtip experiments](discoveries/wingtips.json). The experiments average consecutive 32-step blocks over the last quarter of each run. Grid spacing and step count scale together to match dimensionless time.
 
 `pnpm wake` regenerates the 2D restart and sampled history. `pnpm optimize` reruns four historical design searches and writes the campaign JSON.
 

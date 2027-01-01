@@ -1,6 +1,8 @@
+import { contour } from './surface.ts';
+import { difference, differenceRanges } from './compare.ts';
 import * as T from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { domain, type Setup, type Vec } from './model.ts';
+import { type Setup, type Vec } from './model.ts';
 import { type Layers, Flow, palette, scalars, type Scalar } from './flow.ts';
 import { skin } from './mesh.ts';
 
@@ -201,16 +203,20 @@ function streamlines(d: Flow['d'], rows: number) {
   return { mesh, update };
 }
 
-function makePlane(flow: Flow, opts: Layers) {
+function makePlane(flow: Flow, opts: Layers, baseline?: Flow) {
   const { width, height, idx, center } = flow.slice(opts.axis, opts.fraction);
-  const rgb = colorMap(opts.scalar);
+  const rgb = colorMap(baseline ? 'swirl' : opts.scalar);
   const pixels = new Uint8Array(width * height * 4);
   for (let j = 0; j < height; j++)
     for (let i = 0; i < width; i++) {
       const cell = idx(i, j),
         p = 4 * (j * width + i);
       if (flow.frame.mask[cell]) continue;
-      const c = rgb(flow.sample(cell, opts.scalar));
+      const delta = baseline ? difference(baseline, flow, cell, opts.scalar) : null;
+      if (baseline && delta === null) continue;
+      const c = rgb(
+        delta === null ? flow.sample(cell, opts.scalar) : delta / differenceRanges[opts.scalar],
+      );
       pixels[p] = 255 * c.r;
       pixels[p + 1] = 255 * c.g;
       pixels[p + 2] = 255 * c.b;
@@ -263,22 +269,136 @@ function blocks(flow: Flow, mat: T.Material) {
   return mesh;
 }
 
-export class TunnelScene {
-  private renderer: T.WebGLRenderer;
-  private world = new T.Scene();
-  private camera = new T.OrthographicCamera(-60, 60, 40, -40, 0.1, 500);
-  private controls: OrbitControls;
+export type ComparisonView = 'wipe' | 'delta' | 'candidate';
+
+function surfaceMesh(flow: Flow, opts: Layers) {
+  const isQ = opts.surface === 'vortices';
+  const { vertices, faces } = isQ
+    ? contour(flow, 'vortices', opts.vortices)
+    : contour(flow, 'wake', opts.wake);
+  if (!faces.length) return;
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute('position', new T.BufferAttribute(vertices, 3));
+  geometry.setIndex(new T.BufferAttribute(faces, 1));
+  geometry.computeVertexNormals();
+  const material = new T.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: T.DoubleSide,
+    forceSinglePass: true,
+    uniforms: { tint: { value: new T.Color(isQ ? 0xff8b40 : 0x28cafe) } },
+    vertexShader: `
+    varying vec3 n;
+    void main(){
+      n=normalMatrix*normal;
+      gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+    }`,
+    fragmentShader: `
+    varying vec3 n;
+    uniform vec3 tint;
+    void main(){
+      vec3 N=normalize(n);
+      float rim=pow(1.-abs(N.z),2.);
+      float light=abs(dot(N,normalize(vec3(-.4,.8,.25))));
+      gl_FragColor=vec4(tint*(.38+.72*light)+vec3(.42)*rim,.18+.49*rim);
+      #include <colorspace_fragment>
+    }`,
+  });
+  return new T.Mesh(geometry, material);
+}
+class FlowLayer {
+  readonly root = new T.Group();
+  plane?: T.Mesh;
+  private current?: Setup;
+  private voxel = false;
   private model = new T.Group();
   private field = new T.Group();
   private ribbons?: ReturnType<typeof streamlines>;
   private ribbonKey = '';
   private pressure?: ReturnType<typeof pressureMap>;
   private painted = false;
+
+  constructor() {
+    this.root.add(this.model, this.field);
+  }
+  lineWidth(w: number) {
+    if (this.ribbons) this.ribbons.mesh.material.uniforms.thickness.value = w < 650 ? 0.23 : 0.14;
+  }
+  update(c: Setup, flow: Flow | undefined, opts: Layers, baseline?: Flow) {
+    const paint = !baseline && !!flow && opts.scalar === 'pressure' && !opts.voxels;
+    if (
+      this.current !== c ||
+      this.voxel !== opts.voxels ||
+      this.painted !== paint ||
+      (!this.model.children.length && flow && c.body !== 'empty')
+    ) {
+      this.painted = paint;
+      this.pressure = undefined;
+      dispose(this.model);
+      this.current = c;
+      this.voxel = opts.voxels;
+      if (c.body !== 'empty') {
+        const mat = paint
+          ? new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide })
+          : new T.MeshStandardMaterial({
+              color: 0xe4ecf8,
+              metalness: 0.32,
+              roughness: 0.37,
+              side: T.DoubleSide,
+            });
+        if (opts.voxels && flow) this.model.add(blocks(flow, mat));
+        else if (!opts.voxels) {
+          const g = skin(c);
+          if (flow && paint) this.pressure = pressureMap(g, flow);
+          this.model.add(new T.Mesh(g, mat));
+        }
+      }
+    }
+    this.model.visible = opts.body;
+
+    dispose(this.field);
+
+    this.plane = undefined;
+    if (this.ribbons) this.ribbons.mesh.visible = !!flow && opts.lines;
+    if (flow) {
+      if (opts.body) this.pressure?.(flow);
+      if (opts.lines) {
+        const key = c.grid + opts.density;
+        if (!this.ribbons || key !== this.ribbonKey) {
+          if (this.ribbons) {
+            this.root.remove(this.ribbons.mesh);
+            dispose(this.ribbons.mesh);
+          }
+          this.ribbonKey = key;
+          this.ribbons = streamlines(flow.d, opts.density);
+          this.root.add(this.ribbons.mesh);
+        }
+        this.ribbons.update(flow, opts);
+      }
+      if (opts.slice) {
+        this.plane = makePlane(flow, opts, baseline);
+        this.field.add(this.plane);
+      }
+      if (opts.surface !== 'off') {
+        const mesh = surfaceMesh(flow, opts);
+        if (mesh) this.field.add(mesh);
+      }
+    }
+  }
+}
+
+export class TunnelScene {
+  private renderer: T.WebGLRenderer;
+  private world = new T.Scene();
+  private camera = new T.OrthographicCamera(-60, 60, 40, -40, 0.1, 500);
+  private controls: OrbitControls;
+  private candidate = new FlowLayer();
+  private baseline?: FlowLayer;
+  private split = 0.5;
+
   private axes: SVGElement[];
   private cage = new T.Group();
   private observer: ResizeObserver;
-  private current?: Setup;
-  private voxel = false;
   private plane?: T.Mesh;
   private pointer?: number[];
   private marker = new T.Mesh(
@@ -309,9 +429,8 @@ export class TunnelScene {
     this.marker.visible = false;
     this.marker.renderOrder = 10;
     this.world.add(
-      this.model,
+      this.candidate.root,
       this.cage,
-      this.field,
       this.marker,
       sun,
       rim,
@@ -373,9 +492,23 @@ export class TunnelScene {
     this.draw();
   }
   private draw = () => {
-    if (this.ribbons)
-      this.ribbons.mesh.material.uniforms.thickness.value = this.canvas.clientWidth < 650 ? 0.23 : 0.14;
-    this.renderer.render(this.world, this.camera);
+    const w = this.canvas.clientWidth,
+      h = this.canvas.clientHeight;
+    this.candidate.lineWidth(w);
+    if (this.baseline) {
+      this.baseline.lineWidth(w);
+      const x = Math.round(w * this.split);
+      this.renderer.setScissorTest(true);
+      this.baseline.root.visible = true;
+      this.candidate.root.visible = false;
+      this.renderer.setScissor(0, 0, x, h);
+      this.renderer.render(this.world, this.camera);
+      this.baseline.root.visible = false;
+      this.candidate.root.visible = true;
+      this.renderer.setScissor(x, 0, w - x, h);
+      this.renderer.render(this.world, this.camera);
+      this.renderer.setScissorTest(false);
+    } else this.renderer.render(this.world, this.camera);
     const e = this.camera.matrixWorldInverse.elements;
     this.axes.forEach((axis, i) => {
       const x = e[4 * i],
@@ -386,71 +519,42 @@ export class TunnelScene {
       axis.lastElementChild!.setAttribute('y', String(33 * y));
     });
   };
-  update(c: Setup, flow: Flow | undefined, opts: Layers, point: [number, number] | null) {
-    const paint = !!flow && opts.scalar === 'pressure' && !opts.voxels;
-    if (
-      this.current !== c ||
-      this.voxel !== opts.voxels ||
-      this.painted !== paint ||
-      (!this.model.children.length && flow && c.body !== 'empty')
-    ) {
-      this.painted = paint;
-      this.pressure = undefined;
-      dispose(this.model);
-      this.current = c;
-      this.voxel = opts.voxels;
-      if (c.body !== 'empty') {
-        const mat = paint
-          ? new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide })
-          : new T.MeshStandardMaterial({
-              color: 0xe4ecf8,
-              metalness: 0.32,
-              roughness: 0.37,
-              side: T.DoubleSide,
-            });
-        if (opts.voxels && flow) this.model.add(blocks(flow, mat));
-        else if (!opts.voxels) {
-          const g = skin(c);
-          if (flow && paint) this.pressure = pressureMap(g, flow);
-          this.model.add(new T.Mesh(g, mat));
-        }
-      }
-    }
-    this.model.visible = opts.body;
+  wipe(fraction: number) {
+    this.split = fraction;
+    this.draw();
+  }
+  update(
+    c: Setup,
+    flow: Flow | undefined,
+    opts: Layers,
+    point: [number, number] | null,
+    baseline: Flow | undefined,
+    mode: ComparisonView,
+  ) {
     this.cage.visible = opts.grid;
-    dispose(this.field);
+    if (baseline && mode === 'wipe') {
+      if (!this.baseline) {
+        this.baseline = new FlowLayer();
+        this.world.add(this.baseline.root);
+      }
+      this.baseline.update(baseline.c, baseline, opts);
+    } else if (this.baseline) {
+      this.world.remove(this.baseline.root);
+      dispose(this.baseline.root);
+      this.baseline = undefined;
+    }
+    this.candidate.update(c, flow, opts, mode === 'delta' ? baseline : undefined);
     this.marker.visible = false;
-    this.plane = undefined;
-    if (this.ribbons) this.ribbons.mesh.visible = !!flow && opts.lines;
-    if (flow) {
-      if (opts.body) this.pressure?.(flow);
-      if (opts.lines) {
-        const key = c.grid + opts.density;
-        if (!this.ribbons || key !== this.ribbonKey) {
-          if (this.ribbons) {
-            this.world.remove(this.ribbons.mesh);
-            dispose(this.ribbons.mesh);
-          }
-          this.ribbonKey = key;
-          this.ribbons = streamlines(flow.d, opts.density);
-          this.world.add(this.ribbons.mesh);
-        }
-        this.ribbons.update(flow, opts);
-      }
-      if (opts.slice) {
-        this.plane = makePlane(flow, opts);
-        this.field.add(this.plane);
-        if (point) {
-          const { width, height } = flow.slice(opts.axis, opts.fraction);
-          this.marker.visible = true;
-          this.marker.position.set(
-            ((point[0] - 0.5) * width) / domain(c).k,
-            ((point[1] - 0.5) * height) / domain(c).k,
-            0,
-          );
-          this.plane.localToWorld(this.marker.position);
-        }
-      }
+    this.plane = this.candidate.plane;
+    if (flow && this.plane && point) {
+      const { width, height } = flow.slice(opts.axis, opts.fraction);
+      this.marker.visible = true;
+      this.marker.position.set(
+        ((point[0] - 0.5) * width) / flow.d.k,
+        ((point[1] - 0.5) * height) / flow.d.k,
+        0,
+      );
+      this.plane.localToWorld(this.marker.position);
     }
     this.draw();
   }

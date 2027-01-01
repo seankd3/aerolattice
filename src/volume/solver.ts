@@ -33,10 +33,14 @@ export class Solver {
   readonly field: Float32Array;
   readonly mask: Uint8Array;
   readonly setup: Setup;
+  readonly ref: ReturnType<typeof domain>;
   step = 0;
-  constructor(module: WebAssembly.Module, c: Setup, periodic = false) {
+  constructor(module: WebAssembly.Module, c: Setup, periodic = false, reference = c) {
     this.setup = c;
-    const { nx, ny, nz, n, L } = domain(c);
+    if (c.grid !== reference.grid || c.re !== reference.re || c.speed !== reference.speed)
+      throw Error('Flow settings must match the reference.');
+    this.ref = domain(reference);
+    const { nx, ny, nz, n, L } = this.ref;
     const k = (this.kernel = new WebAssembly.Instance(module).exports as unknown as Kernel);
     const address = k.allocate(nx, ny, nz);
     if (!address) throw Error('Out of memory. Choose a smaller grid.');
@@ -53,7 +57,7 @@ export class Solver {
   }
   advance(count: number): Reading {
     const { speed } = this.setup;
-    const { nx, ny, nz, area } = domain(this.setup);
+    const { nx, ny, nz, area } = this.ref;
     const p = this.kernel.advance(count, this.step);
     if (!p) throw Error('Unstable flow. Reduce Reynolds number or speed, or refine the grid.');
     const [fx, fy, fz, maxSpeed] = new Float32Array(this.kernel.memory.buffer, p, 4);

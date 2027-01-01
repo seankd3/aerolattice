@@ -1,14 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Frame } from './solver.ts';
+import { reference, type Reply, type Run } from './compare.ts';
 import { Flow } from './flow.ts';
-import type { Setup } from './model.ts';
 
-export interface Run {
-  setup: Setup;
-  resume: boolean;
-}
 export function useVolume(run: Run, playing: boolean, batch: number) {
-  const [result, setResult] = useState<{ run: Run; flow: Flow }>();
+  const [result, setResult] = useState<{ run: Run; flow: Flow; baseline?: Flow }>();
   const [error, setError] = useState('');
   const control = useRef({ playing, batch, singles: 0, wake: () => {} });
   useEffect(() => {
@@ -19,7 +14,8 @@ export function useVolume(run: Run, playing: boolean, batch: number) {
     let raf = 0;
     let worker: Worker | undefined;
     let ready = false;
-    let mask: Uint8Array;
+    const masks: Uint8Array[] = [];
+    const ref = reference(run);
     // Only one batch may be in flight. A paused scene schedules no frames.
     state.wake = () => {
       if (!ready || raf || (!state.singles && !state.playing)) return;
@@ -34,15 +30,16 @@ export function useVolume(run: Run, playing: boolean, batch: number) {
     const timer = setTimeout(
       () => {
         worker = new Worker(new URL('./volume.worker.ts', import.meta.url), { type: 'module' });
-        worker.onmessage = ({
-          data,
-        }: MessageEvent<(Omit<Frame, 'mask'> & { mask?: Uint8Array }) | { error: string }>) => {
+        worker.onmessage = ({ data }: MessageEvent<Reply>) => {
           if ('error' in data) {
             setError(data.error);
             return;
           }
-          if (data.mask) mask = data.mask;
-          setResult({ run, flow: new Flow(run.setup, { ...data, mask }) });
+          const [flow, baseline] = data.frames.map((frame, i) => {
+            if (frame.mask) masks[i] = frame.mask;
+            return new Flow(i ? ref : run.setup, { ...frame, mask: masks[i] }, ref);
+          });
+          setResult({ run, flow, baseline });
           ready = true;
           state.wake();
         };
@@ -63,6 +60,7 @@ export function useVolume(run: Run, playing: boolean, batch: number) {
     control.current.wake();
   }, [playing, batch]);
   return {
+    baseline: result?.run === run ? result.baseline : undefined,
     flow: result?.run === run ? result.flow : undefined,
     error,
     step: () => {

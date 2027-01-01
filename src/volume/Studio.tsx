@@ -23,7 +23,16 @@ import {
 import { snapshot } from './snapshot.ts';
 import { WingStudy } from './WingStudy.tsx';
 import { Brand } from '../Mode.tsx';
-import { domain, grids, initial, preset, presets, type Setup, type Body } from './model.ts';
+import {
+  domain,
+  grids,
+  wingDefaults as profile,
+  initial,
+  preset,
+  presets,
+  type Setup,
+  type Body,
+} from './model.ts';
 import { TunnelScene, views } from './scene.ts';
 import {
   Flow,
@@ -34,10 +43,22 @@ import {
   type Scalar,
   volumeVTK,
 } from './flow.ts';
-import { useVolume, type Run } from './useVolume.ts';
+import { CompareButton, PairBar, PairProbe, Divider } from './Comparison.tsx';
+import {
+  compareRun,
+  reference,
+  section,
+  sectionCSV,
+  pairedCSV,
+  differenceRanges,
+  type Run,
+} from './compare.ts';
+import type { ComparisonView } from './scene.ts';
+import { useVolume } from './useVolume.ts';
 import { exportShape, readSTL } from './mesh.ts';
 import type { Reading } from './solver.ts';
 
+const wingDefaults: Partial<Setup> = profile;
 const storage = 'aerolattice.volume.v1';
 function saveFile(file: Blob, name: string) {
   const a = document.createElement('a');
@@ -55,14 +76,16 @@ function readCases(): Setup[] {
         ['wing', 'sphere', 'pod', 'empty'].includes(v.body) &&
         !v.file &&
         Object.hasOwn(grids, v.grid) &&
-        controls.every(([key]) => Number.isFinite(v[key])),
+        controls.every(([key]) => Number.isFinite(v[key] ?? wingDefaults[key])),
     );
   } catch {
     return [];
   }
 }
-function History({ flow }: { flow?: Flow }) {
+function History({ flow, baseline }: { flow?: Flow; baseline?: Flow }) {
   const rows = flow?.frame.history.filter((r) => r.step > 0) ?? [];
+  const base = baseline?.frame.history.filter((r) => r.step > 0) ?? [];
+  const fmt = (v: number) => (Math.abs(v) < 0.0005 ? '0.000' : v.toFixed(3));
   const [cursor, inspect] = useState<number | null>(null);
   const first = rows[0]?.step ?? 0;
   const span = Math.max(1, (rows.at(-1)?.step ?? 0) - first);
@@ -83,21 +106,36 @@ function History({ flow }: { flow?: Flow }) {
       {metrics.map(([label, symbol, key, color]) => {
         const mult = key === 'fluxError' ? 100 : 1;
         const values = rows.map((r) => r[key] * mult);
-        const lo = Math.min(...values),
-          hi = Math.max(...values);
+        const a = base.map((r) => r[key] * mult);
+        const lo = Math.min(...values, ...a),
+          hi = Math.max(...values, ...a);
+        const av = base[hovered ? rows.indexOf(hovered) : base.length - 1]?.[key];
+        const draw = (series: number[]) =>
+          series
+            .map((v, i) =>
+              [(240 * (rows[i].step - first)) / span, 19 - (32 * (v - (hi + lo) * 0.5)) / range].join(','),
+            )
+            .join(' ');
         const range = Math.max(hi - lo, 0.0001);
         const latest = t?.step ? t[key] * mult : null;
 
         return (
-          <div key={key} style={{ '--line': color } as React.CSSProperties}>
+          <div key={key} style={{ '--line': baseline ? '#53e4d5' : color } as React.CSSProperties}>
             <div className="row">
               <span>
                 {label} <em>{symbol}</em>
               </span>
               <strong>
+                {baseline && <em>B </em>}
                 {latest === null ? '—' : Math.abs(latest) < 0.0005 ? '0.000' : latest.toFixed(3)}
               </strong>
             </div>
+            {baseline && (
+              <div className="delta3">
+                <span>A {av === undefined ? '—' : fmt(av * mult)}</span>{' '}
+                <span>Δ {av === undefined || latest === null ? '—' : fmt(latest - av * mult)}</span>
+              </div>
+            )}
             <svg
               viewBox="0 0 240 38"
               preserveAspectRatio="none"
@@ -113,17 +151,20 @@ function History({ flow }: { flow?: Flow }) {
               {rows.length > 1 && (
                 <polyline
                   fill="none"
-                  stroke={color}
+                  stroke={baseline ? '#53e4d5' : color}
                   strokeWidth="1.35"
                   vectorEffect="non-scaling-stroke"
-                  points={values
-                    .map((v, i) =>
-                      [
-                        (240 * (rows[i].step - first)) / span,
-                        19 - (32 * (v - (hi + lo) * 0.5)) / range,
-                      ].join(','),
-                    )
-                    .join(' ')}
+                  points={draw(values)}
+                />
+              )}
+              {a.length > 1 && (
+                <polyline
+                  fill="none"
+                  stroke="#ffbe79"
+                  strokeDasharray="4 3"
+                  strokeWidth="1.5"
+                  vectorEffect="non-scaling-stroke"
+                  points={draw(a)}
                 />
               )}
               {hovered && (
@@ -150,7 +191,17 @@ function History({ flow }: { flow?: Flow }) {
     </div>
   );
 }
-function Probe({ flow, opts, point }: { flow: Flow; opts: Options; point: [number, number] }) {
+function Probe({
+  flow,
+  opts,
+  point,
+  baseline,
+}: {
+  flow: Flow;
+  baseline?: Flow;
+  opts: Options;
+  point: [number, number];
+}) {
   const { width, height, idx } = flow.slice(opts.axis, opts.fraction);
   const i = idx(
     Math.min(width - 1, Math.floor(point[0] * width)),
@@ -162,7 +213,9 @@ function Probe({ flow, opts, point }: { flow: Flow; opts: Options; point: [numbe
       <b>
         Cell · {i % nx}, {Math.floor(i / nx) % ny}, {Math.floor(i / (nx * ny))}
       </b>
-      {flow.frame.mask[i] ? (
+      {baseline ? (
+        <PairProbe a={baseline} b={flow} opts={opts} i={i} />
+      ) : flow.frame.mask[i] ? (
         <p>Solid</p>
       ) : (
         <>
@@ -178,7 +231,10 @@ function Probe({ flow, opts, point }: { flow: Flow; opts: Options; point: [numbe
 }
 
 const controls: [
-  keyof Pick<Setup, 'pitch' | 'sweep' | 'span' | 'rise' | 'thickness' | 'speed' | 're'>,
+  keyof Pick<
+    Setup,
+    'pitch' | 'sweep' | 'span' | 'rise' | 'thickness' | 'camber' | 'twist' | 'taper' | 'speed' | 're'
+  >,
   string,
   number,
   number,
@@ -190,6 +246,9 @@ const controls: [
   ['span', 'Span', 20, 52, 1, ''],
   ['rise', 'Tip rise', 0, 10, 0.5, ''],
   ['thickness', 'Thickness', 12, 28, 1, '%'],
+  ['camber', 'Camber', -3, 7, 0.5, '%'],
+  ['twist', 'Tip washout', -6, 12, 0.5, '°'],
+  ['taper', 'Tip chord', 30, 100, 1, '%'],
   ['re', 'Reynolds number', 40, 600, 10, ''],
   ['speed', 'Inlet speed', 0.035, 0.095, 0.005, ''],
 ];
@@ -197,13 +256,16 @@ const controls: [
 export default function Studio() {
   const [run, setRun] = useState<Run>({ setup: initial, resume: true });
   const c = run.setup,
-    d = domain(c);
+    d = domain(reference(run));
+  const [mode, setMode] = useState<ComparisonView>('wipe');
+  const [split, move] = useState(0.5);
+  const delta = !!run.baseline && mode === 'delta';
   const [playing, play] = useState(true);
   const [batch, setBatch] = useState(4);
   const [study, setStudy] = useState(false);
   const [exporting, show] = useState(false);
   const running = playing && !study && !exporting;
-  const { flow, error, step } = useVolume(run, running, batch);
+  const { flow, baseline, error, step } = useVolume(run, running, batch);
   const [opts, set] = useState(defaults);
   const [point, pick] = useState<[number, number] | null>(null);
   const [focus, setFocus] = useState(false);
@@ -219,13 +281,28 @@ export default function Studio() {
   const count = useMemo(() => mask?.reduce((a, b) => a + b, 0), [mask]);
   const change = (patch: Partial<Setup>) => {
     notify('');
-    setRun({ setup: { ...c, ...patch }, resume: false });
+    setRun({ ...run, setup: { ...c, ...patch }, resume: false });
   };
   const edit = (patch: Partial<Options>) => set((prev) => ({ ...prev, ...patch }));
   const load = (setup: Setup, resume = false) => {
     notify('');
-    setRun({ setup, resume });
+    setRun({ setup, baseline: run.baseline, resume: !run.baseline && resume });
     pick(null);
+  };
+  const toggleCompare = () => {
+    if (run.baseline) {
+      setRun({ setup: c, resume: false });
+    } else {
+      setRun(compareRun(c));
+      move(0.5);
+    }
+    setMode('wipe');
+    pick(null);
+    notify('');
+  };
+  const switchView = (m: ComparisonView) => {
+    setMode(m);
+    if (m === 'delta') edit({ slice: true });
   };
   useLayoutEffect(() => {
     try {
@@ -239,7 +316,15 @@ export default function Studio() {
       scene.current = null;
     };
   }, []);
-  useLayoutEffect(() => scene.current?.update(c, flow, opts, point), [c, flow, opts, point]);
+  const display = useMemo(
+    () => (delta ? { ...opts, lines: false, slice: true, surface: 'off' as const } : opts),
+    [delta, opts],
+  );
+  useLayoutEffect(
+    () => scene.current?.update(c, flow, display, point, baseline, mode),
+    [c, flow, display, point, baseline, mode],
+  );
+  useLayoutEffect(() => scene.current?.wipe(split), [split]);
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
       if (exporting || study) return;
@@ -287,12 +372,13 @@ export default function Studio() {
       max = 22;
       unit = '';
     }
+    const value = c[key] ?? Number(wingDefaults[key]);
     return (
       <label className="control-row" key={key}>
         <span className="control-label">
           {label}
           <code>
-            {key === 'speed' ? c[key].toFixed(3) : c[key]}
+            {key === 'speed' ? value.toFixed(3) : value}
             {unit}
           </code>
         </span>
@@ -302,7 +388,7 @@ export default function Studio() {
           min={min}
           max={max}
           step={increment}
-          value={c[key]}
+          value={value}
           onChange={(e) => change({ [key]: +e.target.value })}
         />
       </label>
@@ -326,7 +412,20 @@ export default function Studio() {
       name + '.csv',
     );
   };
-  const s = scalars[opts.scalar];
+  const extent = differenceRanges[opts.scalar];
+  const scalar = scalars[opts.scalar];
+  const plane = useMemo(
+    () => (flow && display.slice ? section(flow, opts.axis, opts.fraction, opts.scalar, baseline) : null),
+    [display.slice, flow, baseline, opts.axis, opts.fraction, opts.scalar],
+  );
+  const exportPlane = () => {
+    if (flow)
+      saveFile(
+        new Blob([sectionCSV(flow, opts.axis, opts.fraction, opts.scalar, baseline)], { type: 'text/csv' }),
+        name + '-slice.csv',
+      );
+  };
+  const s = delta ? { label: 'Δ ' + scalar.label + ' · B − A', min: -extent, max: extent } : scalar;
   return (
     <div className={'app studio' + (focus ? ' focus' : '')}>
       <header>
@@ -351,6 +450,7 @@ export default function Studio() {
           </select>
         </div>
         <div className="actions">
+          <CompareButton active={!!run.baseline} toggle={toggleCompare} />
           <input
             hidden
             ref={file}
@@ -380,8 +480,8 @@ export default function Studio() {
         <aside>
           <section>
             <div className="row">
-              <h4>Wind tunnel</h4>
-              {c.body === 'wing' && (
+              <h4>{run.baseline ? 'Editing B' : 'Wind tunnel'}</h4>
+              {c.body === 'wing' && !run.baseline && (
                 <button className="tipsButton" title="Wingtip study" onClick={() => setStudy(true)}>
                   Wingtip study
                 </button>
@@ -456,6 +556,13 @@ export default function Studio() {
                     (key === 'thickness' && c.body !== 'stl'),
                 )
                 .map(slider)}
+              {c.body === 'wing' && (
+                <details className="profile3">
+                  <summary>Wing profile</summary>
+                  {controls.slice(5, 8).map(slider)}
+                  <p>Tip chord is relative to the root. Positive washout reduces tip incidence.</p>
+                </details>
+              )}
               {c.file && (
                 <p>
                   Centered and fitted to the tunnel. X is downstream, Y is up. Check the solid cells in
@@ -469,7 +576,7 @@ export default function Studio() {
               <Wind />
               Flow conditions
             </h3>
-            {controls.slice(5).map(slider)}
+            {controls.slice(8).map(slider)}
             <div className="readout">
               <div className="row">
                 Reference length<code>{d.L} cells</code>
@@ -481,7 +588,12 @@ export default function Studio() {
                 Solid cells<code>{count?.toLocaleString() ?? '—'}</code>
               </div>
             </div>
-            <p>Periodic sides, top and bottom. Force reference area is {d.area.toFixed(1)} cells².</p>
+            <p>
+              {run.baseline
+                ? 'A sets the length and area for both. Changes to grid and flow restart both runs.'
+                : 'Periodic sides, top and bottom.'}{' '}
+              Force reference area is {d.area.toFixed(1)} cells².
+            </p>
           </section>
           <section>
             <h3>
@@ -509,6 +621,16 @@ export default function Studio() {
           </section>
         </aside>
         <main>
+          {run.baseline && (
+            <PairBar
+              a={run.baseline}
+              b={c}
+              mode={mode}
+              switchView={switchView}
+              pin={() => setRun({ setup: c, baseline: c, resume: false })}
+              exit={toggleCompare}
+            />
+          )}
           <div className="toolbar3">
             <select
               aria-label="Flow quantity"
@@ -520,6 +642,16 @@ export default function Studio() {
                   {r.label}
                 </option>
               ))}
+            </select>
+            <select
+              aria-label="Flow surface"
+              disabled={delta}
+              value={display.surface}
+              onChange={(e) => edit({ surface: e.target.value as Options['surface'] })}
+            >
+              <option value="off">No surface</option>
+              <option value="wake">Wake</option>
+              <option value="vortices">Vortices</option>
             </select>
             <div className="group">
               {(
@@ -534,7 +666,8 @@ export default function Studio() {
                 <button
                   key={key}
                   title={title}
-                  aria-pressed={opts[key]}
+                  disabled={delta && (key === 'lines' || key === 'slice')}
+                  aria-pressed={display[key]}
                   onClick={() => edit({ [key]: !opts[key], ...(key === 'voxels' ? { body: true } : {}) })}
                 >
                   <Icon />
@@ -546,7 +679,25 @@ export default function Studio() {
               {focus ? <Minimize2 /> : <Maximize2 />}
             </button>
           </div>
-          {opts.slice && (
+          {display.surface !== 'off' && (
+            <div className="surface3">
+              <span>{opts.surface === 'wake' ? 'Wake · u / U' : 'Vortices · Q*'}</span>
+              <input
+                aria-label="Surface threshold"
+                type="range"
+                min={opts.surface === 'wake' ? 0.1 : 0.01}
+                max={opts.surface === 'wake' ? 0.99 : 2}
+                step=".01"
+                value={opts[display.surface]}
+                onChange={(e) => edit({ [display.surface]: +e.target.value })}
+              />
+              <code>{opts[display.surface].toFixed(2)}</code>
+              <small>
+                {opts.surface === 'wake' ? 'Streamwise speed contour' : 'Rotation-dominated regions'}
+              </small>
+            </div>
+          )}
+          {display.slice && (
             <div className="slice3">
               <Layers />
               {['X', 'Y', 'Z'].map((axis, i) => (
@@ -571,7 +722,11 @@ export default function Studio() {
                 onChange={(e) => edit({ fraction: +e.target.value })}
               />
               <code>{Math.round(opts.fraction * (grids[c.grid][opts.axis] - 1))}</code>
-              <small>Click the plane to probe</small>
+              <small>Click to probe</small>
+              <button disabled={!flow} title="Export slice CSV" onClick={exportPlane}>
+                <Download />
+                CSV
+              </button>
             </div>
           )}
           {notice && (
@@ -616,16 +771,22 @@ export default function Studio() {
                 </g>
               ))}
             </svg>
-            {point && opts.slice && flow && <Probe flow={flow} opts={opts} point={point} />}
+            {baseline && mode === 'wipe' && <Divider value={split} move={move} />}
+            {point && display.slice && flow && (
+              <Probe baseline={baseline} flow={flow} opts={opts} point={point} />
+            )}
             <div className="legend3">
               <span>
                 {s.label}
-                {opts.scalar === 'pressure' && opts.body && !opts.voxels && c.body !== 'empty'
+                {!delta && opts.scalar === 'pressure' && opts.body && !opts.voxels && c.body !== 'empty'
                   ? ' · Near-surface estimate'
                   : ''}
               </span>
               <div
-                style={{ background: 'linear-gradient(90deg,' + palette(opts.scalar).join(',') + ')' }}
+                style={{
+                  background:
+                    'linear-gradient(90deg,' + palette(delta ? 'swirl' : opts.scalar).join(',') + ')',
+                }}
               />
               <div className="row">
                 {[0, 0.25, 0.5, 0.75, 1].map((v) => (
@@ -633,9 +794,29 @@ export default function Studio() {
                 ))}
               </div>
             </div>
-            <div className="help3">Drag to orbit · Scroll to zoom · F to fit</div>
+            {plane ? (
+              <div className="planeStats">
+                <div>
+                  {scalar.label} · {plane.count.toLocaleString()} {baseline ? 'shared ' : ''}fluid cells
+                </div>
+                {baseline ? (
+                  <>
+                    <span>
+                      Mean A {plane.baseline.toFixed(4)} · B {plane.mean.toFixed(4)}
+                    </span>
+                    <div>Peak |Δ| {plane.peak.toFixed(4)}</div>
+                  </>
+                ) : (
+                  <span>
+                    Mean {plane.mean.toFixed(4)} · Peak |value| {plane.peak.toFixed(4)}
+                  </span>
+                )}
+              </div>
+            ) : (
+              <div className="help3">Drag to orbit · Scroll to zoom · F to fit</div>
+            )}
           </div>
-          {!focus && <History flow={flow} />}
+          {!focus && <History flow={flow} baseline={baseline} />}
         </main>
       </div>
       <footer>
@@ -678,7 +859,7 @@ export default function Studio() {
             onClick={() => flow && saveFile(volumeVTK(flow), name + '.vtk')}
           >
             <Boxes />
-            Full field · VTK
+            {run.baseline ? 'B · ' : ''}Full field · VTK
           </button>
           <button
             className="wide"
@@ -686,26 +867,46 @@ export default function Studio() {
             onClick={() => saveFile(exportShape(c), name + '.stl')}
           >
             <Box />
-            Surface · STL
+            {run.baseline ? 'B · ' : ''}Surface · STL
           </button>
           <button
             className="wide"
             disabled={!flow}
-            onClick={() => flow && exportHistory(flow.frame.history)}
+            onClick={() =>
+              flow &&
+              (baseline
+                ? saveFile(
+                    new Blob([pairedCSV(baseline, flow)], { type: 'text/csv' }),
+                    name + '-paired.csv',
+                  )
+                : exportHistory(flow.frame.history))
+            }
           >
             <Download />
-            Force history · CSV
+            {run.baseline ? 'A + B · ' : ''}Force history · CSV
           </button>
           <button
             className="wide"
             disabled={!flow || unavailable}
             onClick={() =>
-              flow && snapshot(canvas.current!, flow, opts, (blob) => saveFile(blob, name + '.png'))
+              flow &&
+              snapshot(
+                canvas.current!,
+                flow,
+                display,
+                (blob) => saveFile(blob, name + '.png'),
+                baseline ? { mode, split, baseline } : undefined,
+              )
             }
           >
             <Camera />
             Viewport · PNG
           </button>
+          {baseline && (
+            <button className="wide" onClick={() => saveFile(volumeVTK(baseline), name + '-reference.vtk')}>
+              <Boxes />A · Full field · VTK
+            </button>
+          )}
           <p>
             CSV includes raw force coefficients and means over up to 32 steps. VTK uses lattice units. STL
             uses standard-grid units. Imported parts are rescaled.

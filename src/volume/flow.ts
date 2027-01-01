@@ -1,3 +1,4 @@
+import { qField, type Surface } from './surface.ts';
 import { domain, type Setup, type Vec } from './model.ts';
 import type { Frame } from './solver.ts';
 
@@ -18,6 +19,9 @@ export interface Layers {
   fraction: number;
   scalar: Scalar;
   density: number;
+  surface: Surface;
+  wake: number;
+  vortices: number;
 }
 export const defaults: Layers = {
   lines: true,
@@ -27,8 +31,11 @@ export const defaults: Layers = {
   voxels: false,
   axis: 0,
   fraction: 0.66,
-  scalar: 'speed',
+  scalar: 'pressure',
   density: 7,
+  surface: 'wake',
+  wake: 0.74,
+  vortices: 0.15,
 };
 export const ramps = {
   speed: ['#4022a0', '#2952d4', '#1788ef', '#20dafa', '#51ffcc', '#ffdc64', '#ff6027'],
@@ -40,10 +47,10 @@ export class Flow {
   readonly d: ReturnType<typeof domain>;
   readonly c: Setup;
   readonly frame: Frame;
-  constructor(c: Setup, frame: Frame) {
+  constructor(c: Setup, frame: Frame, reference = c) {
     this.c = c;
     this.frame = frame;
-    this.d = domain(c);
+    this.d = domain(reference);
   }
   sample(i: number, s: Scalar) {
     const { field: f } = this.frame,
@@ -115,7 +122,7 @@ export function volumeVTK(flow: Flow) {
   const { field, mask, reading } = flow.frame;
   const chunks: BlobPart[] = [
     `# vtk DataFile Version 3.0
-AeroLattice step ${reading.step}, Re ${flow.c.re}, U ${flow.c.speed}
+AeroLattice step ${reading.step}, Re ${flow.c.re}, U ${flow.c.speed}, L ${flow.d.L}, A ${flow.d.area}
 BINARY
 DATASET STRUCTURED_POINTS
 DIMENSIONS ${nx} ${ny} ${nz}
@@ -134,6 +141,8 @@ POINT_DATA ${n}
   append('VECTORS velocity float', 3, (i, j) => field[4 * i + j]);
   append('SCALARS density float 1\nLOOKUP_TABLE default', 1, (i) => field[4 * i + 3]);
   append('SCALARS Cp float 1\nLOOKUP_TABLE default', 1, (i) => flow.sample(i, 'pressure'));
+  const q = qField(flow);
+  append('SCALARS Q_normalized float 1\nLOOKUP_TABLE default', 1, (i) => q[i]);
   chunks.push('SCALARS solid unsigned_char 1\nLOOKUP_TABLE default\n', mask.slice().buffer, '\n');
   return new Blob(chunks, { type: 'application/octet-stream' });
 }

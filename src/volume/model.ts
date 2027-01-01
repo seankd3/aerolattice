@@ -10,6 +10,9 @@ export interface Setup {
   rise: number;
   span: number;
   thickness: number;
+  camber?: number;
+  twist?: number;
+  taper?: number;
   file?: { name: string; vertices: Float32Array };
 }
 export const grids: Record<Setup['grid'], Vec> = {
@@ -17,6 +20,7 @@ export const grids: Record<Setup['grid'], Vec> = {
   standard: [88, 36, 60],
   fine: [132, 54, 90],
 };
+export const wingDefaults = { camber: 2, twist: 3, taper: 46 };
 export const initial: Setup = {
   body: 'wing',
   grid: 'standard',
@@ -45,11 +49,11 @@ export function domain(setup: Setup) {
   const L =
     k *
     (setup.body === 'wing' ? 22 : setup.body === 'pod' ? 36 : setup.body === 'stl' ? 32 : setup.thickness);
-  // Wing forces use projected planform (tip/root chord = 0.46).
+  // Wing forces use projected planform (trapezoidal, independent of sweep and incidence).
   // STL uses a fixed reference square, independent of rotation.
   const area =
     setup.body === 'wing'
-      ? L * k * setup.span * 0.73
+      ? (L * k * setup.span * (1 + (setup.taper ?? wingDefaults.taper) / 100)) / 2
       : setup.body === 'stl'
         ? L * L
         : Math.PI * ((setup.thickness * k) / 2) ** 2;
@@ -60,13 +64,13 @@ export function domain(setup: Setup) {
 // t is normalized chord, s is signed fractional semi-span.
 export function wingPoint(c: Setup, s: number, t: number, side: number): Vec {
   const z = (s * c.span) / 2;
-  const chord = 22 * (1 - 0.54 * Math.abs(s));
-  const a = (-(c.pitch - 3 * s * s) * Math.PI) / 180;
+  const chord = 22 * (1 - (1 - (c.taper ?? wingDefaults.taper) / 100) * Math.abs(s));
+  const a = (-(c.pitch - (c.twist ?? wingDefaults.twist) * s * s) * Math.PI) / 180;
   const x = (t - 0.25) * chord;
   const h =
     ((5 * c.thickness) / 100) *
     (0.2969 * Math.sqrt(t) - 0.126 * t - 0.3516 * t * t + 0.2843 * t ** 3 - 0.1036 * t ** 4);
-  const y = chord * (side * h + 0.08 * t * (1 - t));
+  const y = chord * (side * h + 0.04 * (c.camber ?? wingDefaults.camber) * t * (1 - t));
   return [
     -15 + Math.abs(z) * Math.tan((c.sweep * Math.PI) / 180) + x * Math.cos(a) - y * Math.sin(a),
     -1.5 + c.rise * s ** 6 + x * Math.sin(a) + y * Math.cos(a),
