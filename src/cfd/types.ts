@@ -28,6 +28,7 @@ export interface SolverConfig {
   charLength: number;    // Reference length L_ref in lattice cells
   boundaryMode: BoundaryMode;
   smagorinskyC: number;  // LES Smagorinsky constant (0 = pure laminar DNS, 0.14 = standard LES)
+  dampInlet?: boolean; // Relax an upstream strip toward uniform inflow
   reverseFlow?: boolean; // If true, inlet is on right and outlet on left (for Tesla valve diodicity)
 }
 
@@ -167,10 +168,7 @@ export interface PresetCase {
   id: string;
   name: string;
   category: 'benchmark' | 'aerospace' | 'discovery-baseline' | 'discovery-evolved';
-  tagline: string;
-  description: string;
   discoveryGroup?: string;
-  badge?: string;
   config: SolverConfig;
   geometries: GeometrySpec[];
   defaultField: FieldMode;

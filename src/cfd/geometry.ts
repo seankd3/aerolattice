@@ -502,7 +502,7 @@ export function rasterizeGeometries(
   // Overlay any user-painted solid cells
   if (existingPaint && existingPaint.length === mask.length) {
     for (let i = 0; i < mask.length; i++) {
-      if (existingPaint[i] === CELL_SOLID) {
+      if (existingPaint[i] === CELL_SOLID && mask[i] !== CELL_WALL) {
         mask[i] = CELL_SOLID;
       }
     }

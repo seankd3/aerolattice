@@ -1,3 +1,4 @@
+import { LiftSpectrum } from './spectrum.ts';
 import {
   CELL_FLUID,
   CELL_INLET,
@@ -23,6 +24,10 @@ export const OPP = new Uint8Array([0, 3, 4, 1, 2, 7, 8, 5, 6]);
 // TRT magic parameter Lambda = 1/4 gives exact halfway bounce-back wall placement
 // and superior high-Re stability compared to single-relaxation-time BGK.
 const TRT_LAMBDA = 0.25;
+
+export function dampingWidth(c: SolverConfig) {
+  return c.dampInlet && c.boundaryMode === 'wind-tunnel' ? Math.min(18, Math.floor(c.nx * 0.08)) : 0;
+}
 
 export class LbmCpuSolver {
   public readonly nx: number;
@@ -53,11 +58,7 @@ export class LbmCpuSolver {
   public lastMeanEnstrophy = 0;
   public lastStrouhal = 0;
 
-  // Rolling Cl history for Strouhal number estimation
-  private clHistory: Float32Array;
-  private clHistoryLen = 0;
-  private clHistoryIdx = 0;
-  private clHistoryCap = 256;
+  public spectrum = new LiftSpectrum();
 
   constructor(config: SolverConfig) {
     this.config = { ...config };
@@ -73,7 +74,7 @@ export class LbmCpuSolver {
     this.uy = new Float32Array(this.nCells);
     this.vorticity = new Float32Array(this.nCells);
     this.nuT = new Float32Array(this.nCells);
-    this.clHistory = new Float32Array(this.clHistoryCap);
+
 
     this.resetFields();
   }
@@ -167,8 +168,7 @@ export class LbmCpuSolver {
     this.lastMaxSpeed = Math.abs(u0);
     this.lastMeanEnstrophy = 0;
     this.lastStrouhal = 0;
-    this.clHistoryLen = 0;
-    this.clHistoryIdx = 0;
+    this.spectrum = new LiftSpectrum();
   }
 
   /**
@@ -237,7 +237,7 @@ export class LbmCpuSolver {
         let vx = ((f1 - f3) + (f5 - f6 - f7 + f8)) * invR;
         let vy = ((f2 - f4) + (f5 + f6 - f7 - f8)) * invR;
 
-        // Clamp extreme velocities for unconditional numerical resilience
+        // Clamp extreme velocities for numerical protection
         const speed2 = vx * vx + vy * vy;
         if (speed2 > 0.16) {
           const scale = 0.4 / Math.sqrt(speed2);
@@ -562,28 +562,48 @@ export class LbmCpuSolver {
       }
     }
 
+    // Optional absorbing strip at the wind-tunnel entrance. Relax populations
+    // toward the inlet equilibrium to attenuate returning acoustic waves.
+    const width = dampingWidth(config);
+    for (let x = 0; x < width; x++) {
+      const strength = 0.06 * (1 - x / width) ** 2;
+      const column = rev ? nx - 1 - x : x;
+      for (let q = 0; q < 9; q++) {
+        const v = CX[q] * (rev ? -uTarget : uTarget);
+        const eq = W[q] * (1 + 3*v + 4.5*v*v - 1.5*uTarget*uTarget);
+        for (let j = column; j < nCells; j += nx) {
+          if (cellType[j] === CELL_SOLID || cellType[j] === CELL_WALL) continue;
+          const i = q * nCells + j;
+          fNext[i] += strength * (eq - fNext[i]);
+        }
+      }
+    }
+
     // Swap buffers
     const tmp = this.f;
     this.f = this.fNext;
     this.fNext = tmp;
 
-    // Record force & dimensionless aerodynamic coefficients
-    const signedFx = rev ? -fxTotal : fxTotal;
-    this.lastFx = signedFx;
-    this.lastFy = fyTotal;
+    this.recordForce(fxTotal, fyTotal, 1);
+  }
 
-    const qDyn = 0.5 * config.uInlet * config.uInlet * config.charLength;
-    this.lastCd = qDyn > 1e-12 ? signedFx / qDyn : 0;
-    this.lastCl = qDyn > 1e-12 ? fyTotal / qDyn : 0;
+  public recordForce(fx: number, fy: number, steps: number) {
+    const { config } = this;
+    this.stepCount += steps;
+    this.lastFx = config.reverseFlow ? -fx : fx;
+    this.lastFy = fy;
+    const q = 0.5 * config.uInlet ** 2 * config.charLength;
+    this.lastCd = this.lastFx / q;
+    this.lastCl = fy / q;
+    this.spectrum.record(this.stepCount, this.lastCl, config);
+  }
 
-    // Sample Cl every 4 steps for Strouhal frequency estimation
-    if ((this.stepCount & 3) === 0) {
-      this.clHistory[this.clHistoryIdx] = this.lastCl;
-      this.clHistoryIdx = (this.clHistoryIdx + 1) % this.clHistoryCap;
-      if (this.clHistoryLen < this.clHistoryCap) this.clHistoryLen++;
-    }
-
-    this.stepCount++;
+  public restore(f: Float32Array, history: TelemetryPoint[]) {
+    if (f.length !== this.f.length || !history.length) throw new Error('Invalid restart');
+    this.resetFields();
+    this.f.set(f);
+    this.stepCount = history.at(-1)!.step;
+    for (const p of history) this.spectrum.record(p.step, p.cl, this.config);
   }
 
   public computeVorticityAndDiagnostics(): void {
@@ -640,64 +660,7 @@ export class LbmCpuSolver {
     const meanRhoOut = rhoOutN > 0 ? rhoOutSum / rhoOutN : 1.0;
     this.lastPressureDrop = (meanRhoIn - meanRhoOut) / 3.0;
 
-    // Estimate Strouhal number from Cl(t) zero-crossings
-    this.lastStrouhal = this.estimateStrouhal();
-  }
-
-  private estimateStrouhal(): number {
-    const n = this.clHistoryLen;
-    if (n < 96) return 0;
-
-    // Extract ordered window of recent Cl samples (sampled every 4 steps)
-    const vals = new Float32Array(n);
-    const start = n < this.clHistoryCap ? 0 : this.clHistoryIdx;
-    let mean = 0;
-    for (let i = 0; i < n; i++) {
-      const v = this.clHistory[(start + i) % this.clHistoryCap];
-      vals[i] = v;
-      mean += v;
-    }
-    mean /= n;
-
-    let varSum = 0;
-    for (let i = 0; i < n; i++) {
-      const d = vals[i] - mean;
-      varSum += d * d;
-    }
-    const std = Math.sqrt(varSum / n);
-    if (std < 0.008) return 0; // Steady flow, no significant vortex shedding
-
-    // Hann-windowed DFT over physical Strouhal band [0.04, 0.50]
-    // Immune to high-frequency acoustic jitter that breaks zero-crossing detectors
-    const dtSample = 4.0;
-    const stMin = 0.04;
-    const stMax = 0.50;
-    const nBins = 92;
-    let bestPower = 0;
-    let bestSt = 0;
-
-    for (let b = 0; b <= nBins; b++) {
-      const st = stMin + (b / nBins) * (stMax - stMin);
-      const freqPerStep = (st * this.config.uInlet) / Math.max(1, this.config.charLength);
-      const omega = 2.0 * Math.PI * freqPerStep * dtSample;
-
-      let re = 0;
-      let im = 0;
-      for (let i = 0; i < n; i++) {
-        const win = 0.5 * (1.0 - Math.cos((2.0 * Math.PI * i) / (n - 1)));
-        const y = (vals[i] - mean) * win;
-        const angle = omega * i;
-        re += y * Math.cos(angle);
-        im -= y * Math.sin(angle);
-      }
-      const power = re * re + im * im;
-      if (power > bestPower) {
-        bestPower = power;
-        bestSt = st;
-      }
-    }
-
-    return bestSt;
+    this.lastStrouhal = this.spectrum.read(config);
   }
 
   public getTelemetry(): TelemetryPoint {

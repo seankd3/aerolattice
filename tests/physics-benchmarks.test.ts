@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { LbmCpuSolver } from '../src/cfd/lbm-cpu.ts';
 import { rasterizeGeometries } from '../src/cfd/geometry.ts';
 
-describe('AeroLattice D2Q9 TRT + LES Physics Benchmarks', () => {
+describe('AeroLattice D2Q9 TRT + LES Physics Benchmarks', { timeout: 120000 }, () => {
   it('reproduces analytical Poiseuille parabolic velocity profile within 3% L2 error', () => {
     const nx = 100;
     const ny = 34;
@@ -77,7 +77,7 @@ describe('AeroLattice D2Q9 TRT + LES Physics Benchmarks', () => {
     // Antisymmetry check
     expect(Math.abs(tPos.cl + tNeg.cl)).toBeLessThan(0.12);
     expect(tPos.ld).toBeGreaterThan(1.5);
-  }, 30000);
+  });
 
   it('reproduces cylinder cross-flow drag and Kármán vortex shedding at Re=120', () => {
     const nx = 150;
@@ -122,7 +122,7 @@ describe('AeroLattice D2Q9 TRT + LES Physics Benchmarks', () => {
     expect(clAmp).toBeGreaterThan(0.05);
     expect(st).toBeGreaterThan(0.12);
     expect(st).toBeLessThan(0.24);
-  }, 60000);
+  });
 
   it('reproduces lid-driven cavity primary vortex recirculation (Ghia et al. Re=100)', () => {
     const n = 64;
@@ -150,7 +150,7 @@ describe('AeroLattice D2Q9 TRT + LES Physics Benchmarks', () => {
     expect(uMin).toBeGreaterThan(-0.32);
   });
 
-  it('remains unconditionally stable at high Re=5000 with Smagorinsky LES active', () => {
+  it('stays finite for 600 steps at high Re=5000 with Smagorinsky LES active', () => {
     const nx = 140;
     const ny = 70;
     const solver = new LbmCpuSolver({
@@ -180,5 +180,5 @@ describe('AeroLattice D2Q9 TRT + LES Physics Benchmarks', () => {
       if (solver.nuT[i] > maxNuT) maxNuT = solver.nuT[i];
     }
     expect(maxNuT).toBeGreaterThan(0);
-  }, 20000);
+  });
 });

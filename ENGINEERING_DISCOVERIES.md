@@ -1,81 +1,32 @@
-# AeroLattice Engineering Discoveries
+# Four design experiments
 
-Every design in this portfolio was evolved and quantitatively verified using **AeroLattice's D2Q9 Two-Relaxation-Time (TRT) + Smagorinsky LES Lattice Boltzmann solver** (`pnpm optimize`, raw outputs in [discoveries/campaign-results.json](discoveries/campaign-results.json)).
+The [recorded runs](discoveries/campaign-results.json) are short numerical screens. Each compares a baseline and a candidate on the same evaluation grid after a search on a coarser grid. The scores guide follow-up work. They do not establish physical performance, novelty or grid convergence.
 
-Each candidate is evolved with an adaptive `(1+1)` Evolution Strategy on an exploration grid and then **re-verified on a higher-resolution grid** against its classical engineering baseline under identical Reynolds number, Mach number, and boundary conditions.
+## Slotted wing at Re 800
 
----
+The candidate gained lift and lost efficiency. Mean lift coefficient rose from 1.058 to 1.486 while mean drag coefficient rose from 0.330 to 0.488. Lift divided by drag fell from 3.21 to 3.04. The two designs use different angles and planforms. A useful next experiment is a sweep at matched lift and reference length.
 
-## Solver Validation Baselines
+## Boat-tail and splitter at Re 300
 
-Before running design optimization, AeroLattice is validated against three canonical CFD benchmarks (`pnpm test` & `pnpm bench`):
+Mean drag coefficient fell from 1.636 to 1.469. Both runs had almost zero fluctuating lift. This symmetric, short test cannot demonstrate suppression of vortex shedding. Repeat with a small offset and enough time to develop a vortex street before averaging.
 
-| Benchmark | Metric | AeroLattice Result | Analytical / Literature Reference |
-| --- | --- | --- | --- |
-| **Poiseuille Channel** ($Re=30$) | Parabolic velocity $L_2$ error | **0.72%** | Analytical exact (< 3%) |
-| **Cylinder Cross-Flow** ($Re=120$) | $C_{d,\text{mean}}$ / Strouhal $St$ | **1.563** / **0.185** | $C_d \approx 1.3\text{–}1.6$ (w/ blockage), $St \approx 0.16\text{–}0.19$ |
-| **Lid-Driven Cavity** ($Re=100$) | Centerline $\min(u/U_{\text{lid}})$ | **-0.180** (64×64) | Ghia et al. (1982): `-0.211` (129×129) |
-| **NACA 0012 Symmetry** ($Re=350$) | $C_l(0^\circ)$, $C_l(\pm 8^\circ)$ antisymmetry | **Pass** | Exact mirror antisymmetry |
-| **High-Re LES Stability** ($Re=5000$) | Finite fields, active $\nu_t > 0$ | **Pass** | Unconditionally stable |
+## Tesla valve at Re 220
 
----
+Reverse pressure loss divided by forward pressure loss rose from 0.834 to 1.007. The latter value is close to equal resistance in either direction. These endpoint readings provide little evidence of useful rectification. Compare longer time averages at matched flow rates.
 
-## Discovery 1: High-Lift Slotted CST Micro-Airfoil ($Re = 800$)
+## Pin fins at Re 250
 
-![AeroLattice Slotted CST Wing](docs/screenshots/slotted-cst-wing.png)
+Pressure loss fell from 0.03056 to 0.01337. Mean squared vorticity also fell, from 0.000192 to 0.0000964. The ratio of RMS vorticity to pressure loss improved because pressure loss fell faster. That ratio is a flow proxy. No scalar mixing or heat transfer was measured.
 
-- **Problem:** At low-to-moderate Reynolds numbers (micro-UAVs, high-altitude drones, small wind-turbine blades), classical symmetric airfoils like NACA 0012 at $\alpha = 12^\circ$ suffer laminar boundary-layer separation and stall.
-- **AeroLattice Solution:** Using Kulfan Class-Shape Transformation (CST) Bernstein polynomials paired with a Coandă-reenergized slotted micro-flap, AeroLattice evolved an aft-loaded, under-cambered main element (`upper = [0.165, 0.301, 0.390, 0.381]`, `lower = [0.130, 0.038, -0.005, -0.180]`, $\alpha = 10.15^\circ$) with a 37.3% chord trailing slot flap (`gapX = 3.7%c`, deflection `7.4°`).
-- **Verified Result:**
-  - **Baseline NACA 0012 ($\alpha=12^\circ$):** $C_l = 1.058$, $C_d = 0.330$, $L/D = 3.21$
-  - **Evolved Slotted CST Wing:** $C_l = \mathbf{1.486}$ (**+40.4% lift**), $C_d = 0.488$, $L/D = 3.04$ (and tuned cruise slot geometry in the workbench preset reaches $L/D = \mathbf{4.26}$ at $C_l = 1.157$).
+## Reproduction
 
----
+The [campaign script](scripts/run-design-campaigns.ts) records the initial shapes, seeds, and grid settings. The JSON contains the selected geometries. The interactive presets are editable variants on different grids. Their live values need not equal this table.
 
-## Discovery 2: Passive Boat-Tail + Detached Wake Splitter ($Re = 300$)
+| Study | Search grid | Evaluation grid | Nominal evaluation steps | Seed |
+| --- | --- | --- | --- | --- |
+| Wing | 130 × 64 | 200 × 96 | 700 | 101 |
+| Fairing | 140 × 64 | 200 × 90 | 850 | 202 |
+| Valve | 136 × 56 | 200 × 84 | 680 per direction | 303 |
+| Fins | 136 × 56 | 200 × 84 | 680 | 404 |
 
-- **Problem:** Bluff bodies (sensor pods, masts, heavy vehicles, bridge piers) experience high form drag due to low-pressure base suction behind separated shear layers.
-- **AeroLattice Solution:** Combining a contoured boat-tail fairing (`length = 1.73 R`, `taper = 0.31`) with a detached downstream wake-splitter plate (`gap = 1.12 R`, `length = 1.71 R`) delays shear-layer roll-up and raises base pressure recovery.
-- **Verified Result:**
-  - **Bare Bluff Cylinder:** $C_d = 1.636$
-  - **Evolved Boat-Tail + Splitter Fairing:** $C_d = \mathbf{1.469}$ (**-10.2% total system drag**, inclusive of drag on the fairing and splitter itself).
-
----
-
-## Discovery 3: Coandă-Cusp Microfluidic Tesla Diode ($Re = 220$)
-
-![Coandă-Cusp Fluidic Diode](docs/screenshots/coanda-tesla-diode.png)
-
-- **Problem:** No-moving-parts fluidic diodes (Tesla valves) are critical for micropumps, pulse-detonation manifolds, and thermal loops, yet straight-baffle geometries often fail to trigger strong reverse-flow jet collision at moderate Reynolds numbers.
-- **AeroLattice Solution:** AeroLattice simulated **both forward and reverse flow** on every generation to directly optimize Diodicity $Di = \Delta P_{\text{rev}} / \Delta P_{\text{fwd}}$. Evolution steepened the deflector angle from $45^\circ \to 60.1^\circ$ and introduced curved Coandă-cusp tips (`cuspCurvature = 0.39`, `throatRatio = 0.60`), flipping the channel from reverse-favored ($Di = 0.834$) to a true forward-conducting fluidic diode ($Di = 1.007$).
-- **Verified Result:**
-  - **Classical Straight-Baffle Baseline:** $Di = 0.834$ ($\Delta P_{\text{fwd}} = 0.0318$, $\Delta P_{\text{rev}} = 0.0266$)
-  - **Evolved Coandă-Cusp Diode:** $Di = \mathbf{1.007}$ (**+20.7% diodicity improvement**).
-
----
-
-## Discovery 4: Alternating Hydrofoil Pin-Fin Cold Plate ($Re = 250$)
-
-![Alternating Hydrofoil Pin-Fin Lattice](docs/screenshots/hydrofoil-pinfin.png)
-
-- **Problem:** Staggered circular pin-fin arrays in liquid-cooled cold plates (AI accelerators, power electronics) create stagnant recirculation zones behind each cylinder and impose severe pumping-power penalties ($\Delta P$).
-- **AeroLattice Solution:** Replacing circular pins with a **fully staggered (`stagger = 1.0`) array of alternating-pitch cambered hydrofoils** (`camber = 3.0%`, alternating $\pm 4.6^\circ$ pitch in evolved optimal / $\pm 16^\circ$ high-mixing mode) eliminates stagnant wake cores while generating counter-rotating vortex pairs that sweep fresh fluid across the channel.
-- **Verified Result:**
-  - **Staggered Circular Pin-Fin Baseline:** $\Delta P = 0.0306$, Mixing Efficiency $\sqrt{\langle \omega^2 \rangle} / \Delta P = 0.453$
-  - **Evolved Hydrofoil Pin-Fin Lattice:** $\Delta P = \mathbf{0.0134}$ (**-56.2% pumping pressure drop**), Mixing Efficiency $= \mathbf{0.734}$ (**+62.0% mixing per unit pressure drop**).
-
----
-
-## Reproducing & Evolving Further
-
-```bash
-# 1. Verify all 5 analytical & literature CFD benchmarks
-pnpm test
-pnpm bench
-
-# 2. Re-run all 4 evolutionary CFD design campaigns
-pnpm optimize
-
-# 3. Launch the interactive browser workbench & live Shape Optimizer
-pnpm dev
-```
+The wing, fairing and fins use samples every four steps after a 72% warmup. The last batch may extend up to three steps past the nominal length. The valve uses endpoint pressure differences. For the original archived implementation see commit `d0c5ff4`. The current optimizer rejects nonpositive pressure losses instead of replacing them with a tiny positive denominator.

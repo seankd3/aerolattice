@@ -1,282 +1,218 @@
-import React, { useRef, useState } from 'react';
-import {
-  ShapeEvolutionOptimizer,
-  type OptimizationHistoryEntry,
-  type OptimizationTaskId,
-} from '../cfd/optimizer.ts';
-import type { GeometrySpec, SolverConfig } from '../cfd/types.ts';
+import { useEffect, useRef, useState } from 'react';
+import { Download, Play, Square } from 'lucide-react';
+import { cases, download, type Design } from '../cfd/experiment.ts';
+import type { OptimizationHistoryEntry, OptimizationTaskId } from '../cfd/optimizer.ts';
+import type { Study } from '../cfd/study.worker.ts';
+import type { GeometrySpec } from '../cfd/types.ts';
 
-interface Props {
-  activeConfig: SolverConfig;
-  activeGeometries: GeometrySpec[];
-  onApplyBest: (geom: GeometrySpec, config: SolverConfig) => void;
-}
-
-const TASKS: { id: OptimizationTaskId; label: string; desc: string }[] = [
-  {
-    id: 'airfoil-ld',
-    label: 'High-Lift CST Wing',
-    desc: 'Evolves CST Bernstein weights & slot flap to maximize L/D.',
-  },
-  {
-    id: 'bluff-drag',
-    label: 'Bluff Drag Fairing',
-    desc: 'Optimizes boat-tail & wake splitter to slash Cd and shedding.',
-  },
-  {
-    id: 'tesla-diodicity',
-    label: 'Coandă Tesla Diode',
-    desc: 'Runs forward + reverse CFD to maximize Diodicity ΔP_rev/ΔP_fwd.',
-  },
-  {
-    id: 'pinfin-thermal',
-    label: 'Hydrofoil Cold Plate',
-    desc: 'Maximizes vortex mixing per unit pressure drop √⟨ω²⟩/ΔP.',
-  },
+const tasks: [OptimizationTaskId, string, string, string][] = [
+  ['airfoil-ld', 'Slotted wing', 'disc-airfoil-evolved', 'Lift / drag with a lift bonus'],
+  ['bluff-drag', 'Wake fairing', 'disc-bluff-evolved', 'Low drag and small lift fluctuations'],
+  [
+    'tesla-diodicity',
+    'Tesla valve',
+    'disc-tesla-evolved',
+    'Reverse / forward pressure loss, penalizing restriction',
+  ],
+  ['pinfin-thermal', 'Pin fins', 'disc-pinfin-evolved', 'RMS vorticity / pressure drop. No heat model.'],
 ];
-
-export const OptimizerPanel: React.FC<Props> = ({
-  activeConfig,
-  activeGeometries,
-  onApplyBest,
-}) => {
-  const [task, setTask] = useState<OptimizationTaskId>('airfoil-ld');
-  const [running, setRunning] = useState(false);
+interface Point {
+  angle: number;
+  cd: number;
+  cl: number;
+  ld: number | null;
+}
+export function OptimizerPanel({ design, apply }: { design: Design; apply: (design: Design) => void }) {
+  const kind = design.geometries[0]?.kind;
+  const foil = kind === 'cst' || kind === 'naca';
+  const [task, setTask] = useState<Study['task']>(
+    foil
+      ? 'polar'
+      : (tasks.find((t) => cases.find((c) => c.id === t[2])?.geometries[0]?.kind === kind)?.[0] ??
+          'bluff-drag'),
+  );
+  const [steps, setSteps] = useState(800);
   const [history, setHistory] = useState<OptimizationHistoryEntry[]>([]);
-  const [bestGeom, setBestGeom] = useState<GeometrySpec | null>(null);
-  const stopRef = useRef(false);
-
-  const getInitialForTask = (t: OptimizationTaskId): { geom: GeometrySpec; cfg: SolverConfig } => {
-    if (t === 'airfoil-ld') {
-      const g =
-        activeGeometries[0]?.kind === 'cst'
-          ? activeGeometries[0]
-          : ({
-              kind: 'cst',
-              cx: 0.28,
-              cy: 0.52,
-              chord: 0.22,
-              aoaDeg: 8,
-              upper: [0.18, 0.24, 0.22, 0.18],
-              lower: [0.14, 0.08, 0.04, 0.02],
-              flap: {
-                chordRatio: 0.30,
-                gapX: 0.04,
-                gapY: -0.02,
-                deflectionDeg: 14,
-                thickness: 0.10,
-                camber: 0.04,
-              },
-            } as GeometrySpec);
-      return {
-        geom: g,
-        cfg: {
-          nx: 132,
-          ny: 64,
-          uInlet: 0.08,
-          reynolds: 700,
-          charLength: 29,
-          boundaryMode: 'wind-tunnel',
-          smagorinskyC: 0.14,
-        },
-      };
-    }
-    if (t === 'bluff-drag') {
-      return {
-        geom: {
-          kind: 'bluff-fairing',
-          cx: 0.24,
-          cy: 0.50,
-          radius: 7 / 64,
-          hasBoatTail: true,
-          boatTailLength: 1.5,
-          boatTailTaper: 0.25,
-          hasSplitter: true,
-          splitterGap: 1.2,
-          splitterLength: 1.4,
-          splitterThickness: 0.18,
-        },
-        cfg: {
-          nx: 140,
-          ny: 64,
-          uInlet: 0.08,
-          reynolds: 300,
-          charLength: 14,
-          boundaryMode: 'wind-tunnel',
-          smagorinskyC: 0.12,
-        },
-      };
-    }
-    if (t === 'tesla-diodicity') {
-      return {
-        geom: {
-          kind: 'tesla-valve',
-          stages: 3,
-          channelHalfH: 0.27,
-          baffleAngleDeg: 48,
-          baffleLength: 0.46,
-          cuspCurvature: 0.3,
-          throatRatio: 0.52,
-        },
-        cfg: {
-          nx: 140,
-          ny: 56,
-          uInlet: 0.06,
-          reynolds: 200,
-          charLength: 28,
-          boundaryMode: 'channel',
-          smagorinskyC: 0.12,
-        },
-      };
-    }
-    return {
-      geom: {
-        kind: 'pin-fin-array',
-        rows: 3,
-        cols: 4,
-        finShape: 'hydrofoil',
-        finRadius: 0.055,
-        camber: 0.04,
-        aoaDeg: 10,
-        stagger: 0.7,
-        channelHalfH: 0.34,
-      },
-      cfg: {
-        nx: 140,
-        ny: 56,
-        uInlet: 0.06,
-        reynolds: 240,
-        charLength: 28,
-        boundaryMode: 'channel',
-        smagorinskyC: 0.12,
-      },
+  const [points, setPoints] = useState<Point[]>([]);
+  const [best, setBest] = useState<GeometrySpec>();
+  const [state, setState] = useState<'idle' | 'running' | 'done' | 'error'>('idle');
+  const worker = useRef<Worker | null>(null);
+  useEffect(() => () => worker.current?.terminate(), []);
+  const selected = tasks.find((t) => t[0] === task);
+  const preset = cases.find((c) => c.id === selected?.[2])!;
+  const polar = task === 'polar';
+  const base =
+    polar || (preset.geometries[0].kind === kind && !design.paint?.some(Boolean)) ? design : preset;
+  const cfg = base.config;
+  const busy = state === 'running';
+  const clear = () => {
+    worker.current?.terminate();
+    setState('idle');
+    setBest(undefined);
+    setPoints([]);
+    setHistory([]);
+  };
+  const run = () => {
+    clear();
+    const w = new Worker(new URL('../cfd/study.worker.ts', import.meta.url), { type: 'module' });
+    worker.current = w;
+    setState('running');
+    w.onmessage = ({ data }) => {
+      if (data.done) {
+        setState('done');
+        w.terminate();
+      }
+      if (data.entry) {
+        setHistory((h) => [...h, data.entry]);
+        setBest(data.best);
+      }
+      if (data.point) setPoints((p) => [...p, data.point]);
     };
+    w.onerror = () => {
+      setState('error');
+      w.terminate();
+    };
+    w.postMessage({ design: base, task, steps } satisfies Study);
   };
-
-  const runEvolution = async () => {
-    stopRef.current = false;
-    setRunning(true);
-    const { geom, cfg } = getInitialForTask(task);
-    // Yield to paint UI before heavy CFD evaluation
-    await new Promise((r) => setTimeout(r, 20));
-
-    const opt = new ShapeEvolutionOptimizer(task, geom, cfg, 320, Date.now() & 0xffff);
-    setHistory([...opt.history]);
-    setBestGeom(opt.best.geometry);
-
-    const totalGens = 12;
-    for (let gen = 0; gen < totalGens; gen++) {
-      if (stopRef.current) break;
-      await new Promise((r) => setTimeout(r, 16));
-      opt.stepGeneration();
-      setHistory([...opt.history]);
-      setBestGeom(opt.best.geometry);
-    }
-
-    setRunning(false);
-    // Apply discovered best geometry directly onto the main high-res wind tunnel!
-    onApplyBest(opt.best.geometry, {
-      ...activeConfig,
-      boundaryMode: cfg.boundaryMode,
-      reynolds: cfg.reynolds,
-    });
-  };
-
-  const latest = history[history.length - 1];
-  const initial = history[0];
-  const deltaPct =
-    initial && latest && Math.abs(initial.bestScore) > 1e-6
-      ? ((latest.bestScore - initial.bestScore) / Math.abs(initial.bestScore)) * 100
-      : 0;
-
+  const done = state === 'done';
+  const scores = history.map((h) => h.bestScore).filter((n) => Number.isFinite(n) && n !== -999);
+  const low = Math.min(...scores),
+    high = Math.max(...scores);
   return (
-    <div>
-      <div className="desc-note" style={{ marginBottom: 8 }}>
-        Real-time <strong>(1+1) Evolution Strategy</strong> evaluating candidate geometries directly inside the D2Q9 TRT+LES solver.
-      </div>
-
-      <div className="control-row">
-        <div className="control-label"><span>Optimization Campaign</span></div>
+    <div className="study">
+      <label>
+        Study type
         <select
-          className="select-dark"
-          style={{ width: '100%' }}
           value={task}
-          disabled={running}
-          onChange={(e) => setTask(e.target.value as OptimizationTaskId)}
+          disabled={busy}
+          onChange={(e) => {
+            clear();
+            setTask(e.target.value as Study['task']);
+          }}
         >
-          {TASKS.map((t) => (
-            <option key={t.id} value={t.id}>{t.label}</option>
+          {foil && <option value="polar">Angle sweep</option>}
+          {tasks.map((t) => (
+            <option key={t[0]} value={t[0]}>
+              {t[1]} optimization
+            </option>
           ))}
         </select>
-        <div className="desc-note" style={{ marginTop: 4 }}>
-          {TASKS.find((t) => t.id === task)?.desc}
-        </div>
+      </label>
+      <p>
+        {selected?.[3] ??
+          'Test six angles from −4° to 16°. Each starts from uniform flow. Averages use the final quarter.'}
+      </p>
+      <div className="note">
+        {base === design ? 'Current geometry' : 'Starts from ' + base.name}
+        <br />
+        {cfg.nx} × {cfg.ny} · Re {cfg.reynolds} · CPU {polar ? '' : '· seed 42'}
       </div>
-
-      <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
-        {!running ? (
-          <button className="btn primary" style={{ flex: 1 }} onClick={runEvolution}>
-            Run Live Evolution (12 Gen)
-          </button>
+      <label>
+        Steps per test
+        <select
+          disabled={busy}
+          value={steps}
+          onChange={(e) => {
+            clear();
+            setSteps(+e.target.value);
+          }}
+        >
+          {[400, 800, 3200, 8000].map((n) => (
+            <option key={n}>{n}</option>
+          ))}
+        </select>
+      </label>
+      <button className="primary wide" onClick={busy ? clear : run}>
+        {busy ? (
+          <>
+            <Square />
+            Cancel study
+          </>
         ) : (
-          <button
-            className="btn"
-            style={{ flex: 1, borderColor: '#fb7185', color: '#fb7185' }}
-            onClick={() => { stopRef.current = true; }}
-          >
-            Stop Evolution
-          </button>
+          <>
+            <Play />
+            Run {polar ? 'sweep' : '12 generations'}
+          </>
         )}
-      </div>
-
-      {history.length > 0 && (
-        <div style={{ marginTop: 10 }}>
-          <div className="kpi-grid">
-            <div className="kpi-card">
-              <div className="kpi-label">Generation</div>
-              <div className="kpi-value">{latest.generation} / 12</div>
-            </div>
-            <div className="kpi-card">
-              <div className="kpi-label">Fitness Gain</div>
-              <div className="kpi-value emerald">
-                {deltaPct >= 0 ? '+' : ''}{deltaPct.toFixed(1)}%
-              </div>
-            </div>
-          </div>
-
-          <div className="chart-box" style={{ marginTop: 8 }}>
-            <div className="chart-legend">
-              <span><span className="dot" style={{ background: '#34d399' }} />Best Fitness: {latest.bestScore.toFixed(3)}</span>
-            </div>
-            <svg width="100%" viewBox="0 0 260 72" style={{ display: 'block' }}>
-              {(() => {
-                const scores = history.map((h) => h.bestScore);
-                const lo = Math.min(...scores) - 0.05;
-                const hi = Math.max(...scores) + 0.05;
-                const span = Math.max(1e-4, hi - lo);
-                const path = history
-                  .map((h, i) => {
-                    const x = (i / Math.max(1, history.length - 1)) * 252 + 4;
-                    const y = 66 - ((h.bestScore - lo) / span) * 60;
-                    return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+      </button>
+      {state === 'error' && <p role="alert">Study stopped. Try a lower inlet speed.</p>}
+      {(busy || done) && (
+        <>
+          <progress value={polar ? points.length : history.length} max={polar ? 6 : 13} />
+          <small>
+            {done
+              ? 'Finished'
+              : (polar ? points.length + ' / 6 angles' : history.length + ' / 13 evaluations') +
+                ' · running'}
+          </small>
+        </>
+      )}
+      {!!points.length && (
+        <>
+          <div className="polar">
+            <b>α</b>
+            <b>Cl</b>
+            <b>Cd</b>
+            <b>L/D</b>
+            {points.map((p) => (
+              <button
+                key={p.angle}
+                disabled={!done}
+                onClick={() =>
+                  apply({
+                    ...base,
+                    geometries: [{ ...base.geometries[0], aoaDeg: p.angle } as GeometrySpec],
                   })
-                  .join(' ');
-                return <path d={path} fill="none" stroke="#34d399" strokeWidth={2} />;
-              })()}
-            </svg>
+                }
+              >
+                <span>{p.angle}°</span>
+                <span>{p.cl.toFixed(2)}</span>
+                <span>{p.cd.toFixed(2)}</span>
+                <span>{p.ld?.toFixed(2) ?? '—'}</span>
+              </button>
+            ))}
           </div>
-
-          {bestGeom && !running && (
-            <button
-              className="btn emerald"
-              style={{ width: '100%', marginTop: 8 }}
-              onClick={() => onApplyBest(bestGeom, activeConfig)}
-            >
-              Load Evolved Design into Wind Tunnel
+          {done && <small>Select a row to load its angle.</small>}
+          <button
+            className="wide"
+            onClick={() =>
+              download(
+                'polar.csv',
+                [
+                  'degrees,cl,cd,ld,re,steps',
+                  ...points.map((p) => [p.angle, p.cl, p.cd, p.ld, cfg.reynolds, steps].join(',')),
+                ].join('\n'),
+              )
+            }
+          >
+            <Download />
+            Export sweep
+          </button>
+        </>
+      )}
+      {!!scores.length && (
+        <>
+          <div className="row">
+            Best score <code>{high.toFixed(3)}</code>
+          </div>
+          <svg width="100%" viewBox="0 0 240 72">
+            <polyline
+              stroke="var(--accent)"
+              fill="none"
+              strokeWidth="2"
+              points={scores
+                .map((v, i) => [i * 20, 66 - (60 * (v - low)) / (high - low || 1)].join(','))
+                .join(' ')}
+            />
+          </svg>
+          {done && best && (
+            <button className="wide" onClick={() => apply({ ...base, geometries: [best] })}>
+              Load best design
             </button>
           )}
-        </div>
+        </>
       )}
+      <p>Short runs include startup effects. Check promising designs over longer windows.</p>
     </div>
   );
-};
+}

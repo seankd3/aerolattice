@@ -9,11 +9,7 @@ import type {
   TeslaValveParams,
 } from './types.ts';
 
-export type OptimizationTaskId =
-  | 'airfoil-ld'
-  | 'bluff-drag'
-  | 'tesla-diodicity'
-  | 'pinfin-thermal';
+export type OptimizationTaskId = 'airfoil-ld' | 'bluff-drag' | 'tesla-diodicity' | 'pinfin-thermal';
 
 export interface OptimizationEvalResult {
   score: number;
@@ -56,7 +52,7 @@ export function evaluateCandidate(
   task: OptimizationTaskId,
   geometry: GeometrySpec,
   config: SolverConfig,
-  simSteps: number
+  simSteps: number,
 ): OptimizationEvalResult {
   if (task === 'tesla-diodicity') {
     // Run BOTH forward and reverse flow through the exact same geometry!
@@ -66,13 +62,14 @@ export function evaluateCandidate(
     fwd.setCellMask(mask);
     fwd.resetFields();
     fwd.step(simSteps);
-    const dpFwd = Math.max(1e-6, fwd.lastPressureDrop);
+    const dpFwd = fwd.lastPressureDrop;
 
     const rev = new LbmCpuSolver({ ...config, reverseFlow: true });
     rev.setCellMask(mask);
     rev.resetFields();
     rev.step(simSteps);
-    const dpRev = Math.max(1e-6, rev.lastPressureDrop);
+    const dpRev = rev.lastPressureDrop;
+    if (!(dpFwd > 1e-6 && dpRev > 1e-6)) return { score: -999, metrics: { dpFwd, dpRev }, geometry };
 
     const diodicity = dpRev / dpFwd;
     // Penalize excessively choked channels (very high forward pressure drop)
@@ -90,7 +87,7 @@ export function evaluateCandidate(
   solver.setCellMask(mask);
   solver.resetFields();
 
-  // Warm up, then time-average over the final 25% of steps for steady/unsteady robustness
+  // Warm up, then time-average over the final 28% of steps for steady/unsteady robustness
   const warmup = Math.floor(simSteps * 0.72);
   const avgSteps = simSteps - warmup;
   solver.step(warmup);
@@ -117,13 +114,13 @@ export function evaluateCandidate(
   const cd = cdSum / Math.max(1, nSamples);
   const cl = clSum / Math.max(1, nSamples);
   const clRms = Math.sqrt(Math.max(0, clSqSum / Math.max(1, nSamples) - cl * cl));
-  const dp = Math.max(1e-6, dpSum / Math.max(1, nSamples));
+  const dp = dpSum / Math.max(1, nSamples);
   const enstrophy = enstrophySum / Math.max(1, nSamples);
   const ld = cd > 0.02 ? cl / cd : 0;
 
   if (task === 'airfoil-ld') {
     // Maximize L/D while rewarding genuine high-lift (Cl > 0.7)
-    const score = ld + 0.35 * Math.min(1.6, cl);
+    const score = cd > 0.02 && Number.isFinite(ld) ? ld + 0.35 * Math.min(1.6, cl) : -999;
     return { score, metrics: { cd, cl, ld }, geometry };
   }
 
@@ -138,6 +135,7 @@ export function evaluateCandidate(
   }
 
   // pinfin-thermal: Maximize mixing intensity (sqrt enstrophy) per unit pressure drop
+  if (!(dp > 1e-6)) return { score: -999, metrics: { dp, enstrophy }, geometry };
   const mixEff = Math.sqrt(enstrophy) / dp;
   return {
     score: mixEff,
@@ -149,23 +147,19 @@ export function evaluateCandidate(
 /**
  * Mutate a parametric geometry within physically manufacturable bounds.
  */
-export function mutateGeometry(
-  geom: GeometrySpec,
-  sigma: number,
-  rng: () => number
-): GeometrySpec {
+export function mutateGeometry(geom: GeometrySpec, sigma: number, rng: () => number): GeometrySpec {
   const g = () => gaussianRand(rng) * sigma;
 
   if (geom.kind === 'cst') {
     const next: CstAirfoilParams = {
       ...geom,
       aoaDeg: clamp(geom.aoaDeg + g() * 3.5, 2, 16),
-      upper: geom.upper.map((w, i) => clamp(w + g() * 0.08, i === 0 ? 0.14 : 0.10, 0.50)),
+      upper: geom.upper.map((w, i) => clamp(w + g() * 0.08, i === 0 ? 0.14 : 0.1, 0.5)),
       lower: geom.lower.map((w, i) => clamp(w + g() * 0.08, i === 0 ? 0.06 : -0.18, 0.25)),
       flap: geom.flap
         ? {
             ...geom.flap,
-            chordRatio: clamp(geom.flap.chordRatio + g() * 0.06, 0.22, 0.40),
+            chordRatio: clamp(geom.flap.chordRatio + g() * 0.06, 0.22, 0.4),
             gapX: clamp(geom.flap.gapX + g() * 0.03, 0.015, 0.08),
             gapY: clamp(geom.flap.gapY + g() * 0.03, -0.07, 0.02),
             deflectionDeg: clamp(geom.flap.deflectionDeg + g() * 5.0, 6, 30),
@@ -232,7 +226,7 @@ export class ShapeEvolutionOptimizer {
     initialGeometry: GeometrySpec,
     config: SolverConfig,
     simSteps = 520,
-    seed = 42
+    seed = 42,
   ) {
     this.task = task;
     this.config = { ...config };
@@ -252,12 +246,15 @@ export class ShapeEvolutionOptimizer {
     this.generation++;
     const candidateGeom = mutateGeometry(this.best.geometry, this.sigma, this.rng);
     const res = evaluateCandidate(this.task, candidateGeom, this.config, this.simSteps);
-    const accepted = res.score > this.best.score;
+    const accepted =
+      Number.isFinite(res.score) &&
+      res.score !== -999 &&
+      (!Number.isFinite(this.best.score) || this.best.score === -999 || res.score > this.best.score);
     if (accepted) {
       this.best = res;
       this.sigma = Math.min(1.4, this.sigma * 1.15); // 1/5th success rule expansion
     } else {
-      this.sigma = Math.max(0.22, this.sigma * 0.90); // contract toward optimum
+      this.sigma = Math.max(0.22, this.sigma * 0.9); // contract toward optimum
     }
 
     const entry: OptimizationHistoryEntry = {

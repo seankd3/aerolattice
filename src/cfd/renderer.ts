@@ -1,18 +1,14 @@
 import { COLORMAP_LUTS } from './colormaps.ts';
-import {
-  CELL_SOLID,
-  CELL_WALL,
-  type ColormapName,
-  type FieldMode,
-  type SolverConfig,
-} from './types.ts';
+import { CELL_SOLID, CELL_WALL, type ColormapName, type FieldMode, type SolverConfig } from './types.ts';
 
 export interface RenderOptions {
   field: FieldMode;
   colormap: ColormapName;
   showParticles: boolean;
+  streamlines: boolean;
   showVectors: boolean;
   showGrid: boolean;
+  cylinder?: { cx: number; cy: number; radius: number };
   crossSectionX: number | null; // 0..1 normalized
   probePos: { gx: number; gy: number } | null;
 }
@@ -29,9 +25,8 @@ export interface FlowFieldView {
   nuT: Float32Array;
 }
 
-const SOLID_FILL_ABGR = (255 << 24) | (68 << 16) | (54 << 8) | 44;   // Metallic slate #2c3644
-const SOLID_EDGE_ABGR = (255 << 24) | (248 << 16) | (189 << 8) | 56; // Crisp cyan highlight #38bdf8
-const WALL_FILL_ABGR = (255 << 24) | (38 << 16) | (28 << 8) | 22;    // Deep channel wall #161c26
+const SOLID_FILL_ABGR = 0xffe6ecee;
+const WALL_FILL_ABGR = 0xff201815;
 
 export class FlowRenderer {
   private offscreen: HTMLCanvasElement;
@@ -41,14 +36,16 @@ export class FlowRenderer {
   private lastNx = 0;
   private lastNy = 0;
 
-  // Advected Lagrangian dye/tracer particles
-  private readonly maxParticles = 1400;
-  private px = new Float32Array(1400);
-  private py = new Float32Array(1400);
-  private prevPx = new Float32Array(1400);
-  private prevPy = new Float32Array(1400);
-  private pAge = new Float32Array(1400);
-  private pStream = new Uint8Array(1400);
+  // Same initial tracer locations for both halves of a matched comparison.
+  private seed = 42;
+  private random() {
+    this.seed = (Math.imul(1664525, this.seed) + 1013904223) >>> 0;
+    return this.seed / 4294967296;
+  }
+  private readonly maxParticles = 2100;
+  private px = new Float32Array(this.maxParticles);
+  private py = new Float32Array(this.maxParticles);
+  private pAge = new Float32Array(this.maxParticles);
   private particlesInitialized = false;
 
   constructor() {
@@ -59,6 +56,7 @@ export class FlowRenderer {
   }
 
   public resetParticles(nx: number, ny: number, reverse = false): void {
+    this.seed = 42;
     for (let i = 0; i < this.maxParticles; i++) {
       this.respawnParticle(i, nx, ny, reverse, true);
     }
@@ -70,31 +68,14 @@ export class FlowRenderer {
     nx: number,
     ny: number,
     reverse: boolean,
-    spreadAcrossDomain: boolean
+    spreadAcrossDomain: boolean,
   ): void {
-    // 12 crisp smoke rake streams across the middle 75% of the tunnel
-    const rakeCount = 12;
-    const streamId = i % rakeCount;
-    this.pStream[i] = streamId;
-    const yFrac = 0.14 + (streamId / (rakeCount - 1)) * 0.72 + (Math.random() - 0.5) * 0.012;
-    const x = spreadAcrossDomain
-      ? 2 + Math.random() * (nx - 4)
-      : reverse
-        ? nx - 3 - Math.random() * 4
-        : 2 + Math.random() * 4;
-    const y = Math.max(2, Math.min(ny - 3, yFrac * (ny - 1)));
-    this.px[i] = x;
-    this.py[i] = y;
-    this.prevPx[i] = x;
-    this.prevPy[i] = y;
-    this.pAge[i] = spreadAcrossDomain ? Math.random() * 140 : 0;
+    this.px[i] = spreadAcrossDomain ? this.random() * (nx - 1) : reverse ? nx - 3 : 2;
+    this.py[i] = this.random() * (ny - 1);
+    this.pAge[i] = spreadAcrossDomain ? this.random() * 2400 : 0;
   }
 
-  private sampleVelocity(
-    field: FlowFieldView,
-    x: number,
-    y: number
-  ): [number, number] {
+  private sampleVelocity(field: FlowFieldView, x: number, y: number): [number, number] {
     const { nx, ny, ux, uy } = field;
     const ix = Math.max(0, Math.min(nx - 2, Math.floor(x)));
     const iy = Math.max(0, Math.min(ny - 2, Math.floor(y)));
@@ -106,70 +87,100 @@ export class FlowRenderer {
     const i11 = i01 + 1;
 
     const vx =
-      (1 - fx) * (1 - fy) * ux[i00] +
-      fx * (1 - fy) * ux[i10] +
-      (1 - fx) * fy * ux[i01] +
-      fx * fy * ux[i11];
+      (1 - fx) * (1 - fy) * ux[i00] + fx * (1 - fy) * ux[i10] + (1 - fx) * fy * ux[i01] + fx * fy * ux[i11];
     const vy =
-      (1 - fx) * (1 - fy) * uy[i00] +
-      fx * (1 - fy) * uy[i10] +
-      (1 - fx) * fy * uy[i01] +
-      fx * fy * uy[i11];
+      (1 - fx) * (1 - fy) * uy[i00] + fx * (1 - fy) * uy[i10] + (1 - fx) * fy * uy[i01] + fx * fy * uy[i11];
     return [vx, vy];
   }
 
-  public advectParticles(field: FlowFieldView, substeps = 4): void {
-    const { nx, ny, cellType, config } = field;
-    const rev = Boolean(config.reverseFlow);
-    if (!this.particlesInitialized || this.lastNx !== nx || this.lastNy !== ny) {
-      this.resetParticles(nx, ny, rev);
-    }
-
-    const dt = 4.5;
+  public advectParticles(field: FlowFieldView, steps: number): void {
+    const { nx, ny, config, cellType } = field;
+    if (!this.particlesInitialized) this.resetParticles(nx, ny, !!config.reverseFlow);
+    const n = Math.ceil(steps / 3);
+    const dt = steps / Math.max(1, n);
     for (let i = 0; i < this.maxParticles; i++) {
-      this.prevPx[i] = this.px[i];
-      this.prevPy[i] = this.py[i];
-      let x = this.px[i];
-      let y = this.py[i];
-      let dead = false;
-
-      for (let s = 0; s < substeps; s++) {
-        // RK2 midpoint advection
-        const [vx1, vy1] = this.sampleVelocity(field, x, y);
-        const mx = x + 0.5 * dt * vx1;
-        const my = y + 0.5 * dt * vy1;
-        if (mx < 1 || mx >= nx - 2 || my < 1 || my >= ny - 2) {
-          dead = true;
-          break;
-        }
-        const [vx2, vy2] = this.sampleVelocity(field, mx, my);
-        x += dt * vx2;
-        y += dt * vy2;
-        if (x < 1 || x >= nx - 2 || y < 1 || y >= ny - 2) {
-          dead = true;
-          break;
-        }
+      let x = this.px[i],
+        y = this.py[i];
+      this.pAge[i] += steps;
+      for (let j = 0; j < n; j++) {
+        const [u, v] = this.sampleVelocity(field, x, y);
+        const [a, b] = this.sampleVelocity(field, x + (u * dt) / 2, y + (v * dt) / 2);
+        x += a * dt;
+        y += b * dt;
         const ct = cellType[Math.round(y) * nx + Math.round(x)];
-        if (ct === CELL_SOLID || ct === CELL_WALL) {
-          dead = true;
+        if (
+          x < 0 ||
+          x >= nx - 1 ||
+          y < 0 ||
+          y >= ny - 1 ||
+          ct === CELL_SOLID ||
+          ct === CELL_WALL ||
+          this.pAge[i] > 2600
+        ) {
+          this.respawnParticle(
+            i,
+            nx,
+            ny,
+            !!config.reverseFlow,
+            config.boundaryMode === 'lid-cavity' || this.random() < 0.55,
+          );
           break;
         }
-      }
-
-      this.pAge[i] += 1;
-      if (dead || this.pAge[i] > 220) {
-        this.respawnParticle(i, nx, ny, rev, false);
-      } else {
         this.px[i] = x;
         this.py[i] = y;
       }
     }
   }
 
+  // Instantaneous streamlines. Integrate the direction of the local velocity
+  // in both directions and keep a spacing mask so recirculation stays legible.
+  private lines(ctx: CanvasRenderingContext2D, f: FlowFieldView, sx: number, sy: number) {
+    const { nx, ny, cellType } = f;
+    const spacing = ny / 44,
+      stride = Math.ceil(nx / spacing);
+    const seen = new Int32Array(stride * Math.ceil(ny / spacing));
+    let id = 0;
+    ctx.beginPath();
+    for (let col = 0; col < stride; col++) {
+      for (let row = 0; row < 44; row++) {
+        if (seen[row * stride + col]) continue;
+        ++id;
+        for (const sign of [1, -1]) {
+          let x = (col + 0.5) * spacing,
+            y = (row + 0.5) * spacing;
+          ctx.moveTo(x * sx, (ny - 1 - y) * sy);
+          for (let j = 0; j < 2 * nx && x >= 0 && x < nx - 1 && y >= 0 && y < ny - 1; j++) {
+            const index = Math.floor(y / spacing) * stride + Math.floor(x / spacing);
+            if (seen[index] && seen[index] !== id) break;
+            seen[index] = id;
+            const [u, v] = this.sampleVelocity(f, x, y);
+            const length = Math.hypot(u, v);
+            if (length < 0.002) break;
+            const [a, b] = this.sampleVelocity(
+              f,
+              x + (sign * 0.35 * u) / length,
+              y + (sign * 0.35 * v) / length,
+            );
+            const dt = (sign * 0.7) / Math.max(0.002, Math.hypot(a, b));
+            x += dt * a;
+            y += dt * b;
+            const ct = cellType[Math.round(y) * nx + Math.round(x)];
+            if (ct === CELL_SOLID || ct === CELL_WALL) break;
+            ctx.lineTo(x * sx, (ny - 1 - y) * sy);
+            if (j > 12 && Math.hypot(x - (col + 0.5) * spacing, y - (row + 0.5) * spacing) < 0.45) break;
+          }
+        }
+      }
+    }
+    ctx.strokeStyle = 'rgba(195,229,255,0.23)';
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+  }
+
   public render(
     canvas: HTMLCanvasElement,
     field: FlowFieldView,
-    opts: RenderOptions
+    opts: RenderOptions,
   ): { minVal: number; maxVal: number; unit: string } {
     const { nx, ny, cellType, ux, uy, rho, vorticity, nuT, config } = field;
 
@@ -196,7 +207,7 @@ export class FlowRenderer {
       maxVal = 1.85;
       unit = '|u| / U∞';
     } else if (opts.field === 'vorticity') {
-      const wScale = (uRef / Math.max(8, config.charLength)) * 7.5;
+      const wScale = (uRef / Math.max(8, config.charLength)) * 4.2;
       minVal = -wScale;
       maxVal = wScale;
       unit = 'ω (1/Δt)';
@@ -210,7 +221,7 @@ export class FlowRenderer {
       unit = '|∇ρ|';
     } else {
       minVal = 0;
-      maxVal = 0.04;
+      maxVal = 0.002;
       unit = 'ν_t';
     }
 
@@ -226,13 +237,7 @@ export class FlowRenderer {
         const ct = cellType[idx];
 
         if (ct === CELL_SOLID) {
-          // Highlight boundary edge of solid body for razor-sharp CAD look
-          const isEdge =
-            (x > 0 && cellType[idx - 1] !== CELL_SOLID) ||
-            (x < nx - 1 && cellType[idx + 1] !== CELL_SOLID) ||
-            (y > 0 && cellType[idx - nx] !== CELL_SOLID) ||
-            (y < ny - 1 && cellType[idx + nx] !== CELL_SOLID);
-          pix[dstRow + x] = isEdge ? SOLID_EDGE_ABGR : SOLID_FILL_ABGR;
+          pix[dstRow + x] = SOLID_FILL_ABGR;
           continue;
         }
         if (ct === CELL_WALL) {
@@ -246,7 +251,7 @@ export class FlowRenderer {
         } else if (opts.field === 'vorticity') {
           val = vorticity[idx];
         } else if (opts.field === 'pressure') {
-          val = ((rho[idx] - 1.0) / 3.0) / qDyn;
+          val = (rho[idx] - 1.0) / 3.0 / qDyn;
         } else if (opts.field === 'schlieren') {
           if (x > 0 && x < nx - 1 && y > 0 && y < ny - 1) {
             const drdx = 0.5 * (rho[idx + 1] - rho[idx - 1]);
@@ -269,53 +274,51 @@ export class FlowRenderer {
     const ctx = canvas.getContext('2d');
     if (!ctx) return { minVal, maxVal, unit };
 
-    const cw = canvas.width;
-    const ch = canvas.height;
-    ctx.imageSmoothingEnabled = true;
+    const cw = canvas.clientWidth || canvas.width;
+    const ch = canvas.clientHeight || canvas.height;
+    ctx.setTransform(canvas.width / cw, 0, 0, canvas.height / ch, 0, 0);
+    ctx.imageSmoothingEnabled = !opts.showGrid;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(this.offscreen, 0, 0, cw, ch);
 
-    const sx = cw / (nx - 1);
-    const sy = ch / (ny - 1);
+    const sx = cw / nx,
+      sy = ch / ny;
+    ctx.translate(sx / 2, sy / 2);
+    if (opts.streamlines) this.lines(ctx, field, sx, sy);
 
     // Optional subtle technical grid
     if (opts.showGrid) {
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
       ctx.lineWidth = 1;
-      const stepPx = Math.max(36, Math.round(cw / 16));
+      const stride = sx >= 4 ? 1 : 5;
       ctx.beginPath();
-      for (let gx = stepPx; gx < cw; gx += stepPx) {
+      for (let gx = -sx / 2; gx < cw; gx += stride * sx) {
         ctx.moveTo(gx, 0);
         ctx.lineTo(gx, ch);
       }
-      for (let gy = stepPx; gy < ch; gy += stepPx) {
+      for (let gy = -sy / 2; gy < ch; gy += stride * sy) {
         ctx.moveTo(0, gy);
         ctx.lineTo(cw, gy);
       }
       ctx.stroke();
     }
 
-    // Advected smoke/tracer streaks
     if (opts.showParticles) {
-      ctx.lineWidth = 1.45;
       ctx.lineCap = 'round';
-      for (let i = 0; i < this.maxParticles; i++) {
-        const x1 = this.prevPx[i] * sx;
-        const y1 = (ny - 1 - this.prevPy[i]) * sy;
-        const x2 = this.px[i] * sx;
-        const y2 = (ny - 1 - this.py[i]) * sy;
-        const dist2 = (x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1);
-        if (dist2 > 2500 || dist2 < 0.05) continue;
-
-        const alpha = Math.min(0.75, this.pAge[i] / 18) * (1 - this.pAge[i] / 230);
-        if (alpha <= 0.02) continue;
-        const even = (this.pStream[i] & 1) === 0;
-        ctx.strokeStyle = even
-          ? `rgba(224, 242, 254, ${alpha.toFixed(2)})`
-          : `rgba(125, 211, 252, ${(alpha * 0.85).toFixed(2)})`;
+      // Short streaks tangent to the velocity, anchored to the advected tracers.
+      for (let layer = 0; layer < 3; layer++) {
         ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
+        for (let i = layer; i < Math.min(this.maxParticles, cw * 1.2); i += 3) {
+          const x = this.px[i],
+            y = this.py[i];
+          const [u, v] = this.sampleVelocity(field, x, y);
+          if (u * u + v * v < 0.00001) continue;
+          const dt = (1.3 + layer * 0.65) / config.uInlet;
+          ctx.moveTo(x * sx, (ny - 1 - y) * sy);
+          ctx.lineTo((x - dt * u) * sx, (ny - 1 - y + dt * v) * sy);
+        }
+        ctx.lineWidth = 0.85 + layer * 0.19;
+        ctx.strokeStyle = ['#d2f3ff38', '#d2f3ff60', '#e5faff92'][layer];
         ctx.stroke();
       }
     }
@@ -341,14 +344,30 @@ export class FlowRenderer {
           const dy = -(vy / mag) * len;
           ctx.moveTo(px0, py0);
           ctx.lineTo(px0 + dx, py0 + dy);
+          ctx.lineTo(px0 + dx * 0.68 - dy * 0.21, py0 + dy * 0.68 + dx * 0.21);
+          ctx.moveTo(px0 + dx, py0 + dy);
+          ctx.lineTo(px0 + dx * 0.68 + dy * 0.21, py0 + dy * 0.68 - dx * 0.21);
         }
       }
       ctx.stroke();
     }
 
+    // The analytic outline is the input shape. Grid mode reveals the actual
+    // staircase boundary used by the lattice.
+    if (opts.cylinder && !opts.showGrid) {
+      const { cx, cy, radius } = opts.cylinder;
+      ctx.beginPath();
+      ctx.arc(cx * (nx - 1) * sx, (1 - cy) * (ny - 1) * sy, radius * ny * sy, 0, Math.PI * 2);
+      ctx.fillStyle = '#e9eef4';
+      ctx.fill();
+      ctx.strokeStyle = '#122237';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+
     // Optional cross-section wake rake line
     if (opts.crossSectionX !== null) {
-      const rx = opts.crossSectionX * cw;
+      const rx = Math.round(opts.crossSectionX * (nx - 1)) * sx;
       ctx.save();
       ctx.setLineDash([5, 4]);
       ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';

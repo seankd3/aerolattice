@@ -1,95 +1,59 @@
 # AeroLattice
 
-**Real-time WebGPU + Lattice Boltzmann browser CFD workbench and evolutionary aerodynamic design studio.**
+[Open the workbench](https://seankd3.github.io/aerolattice/) · [Design experiments](ENGINEERING_DISCOVERIES.md) · [Raw campaign data](discoveries/campaign-results.json)
 
-[![Live Demo](https://img.shields.io/badge/Live_Demo-GitHub_Pages-0ea5e9?style=for-the-badge)](https://seankd3.github.io/aerolattice/)
-[![Physics](https://img.shields.io/badge/Solver-D2Q9_TRT_+_Smagorinsky_LES-34d399?style=for-the-badge)](#physics-engine)
+A two-dimensional wind tunnel, channel and cavity simulator that runs in your browser. Edit geometry, compare flow fields and test candidate designs. Computation and saved cases stay on your device.
 
-![AeroLattice Slotted CST Wing](docs/screenshots/slotted-cst-wing.png)
+![A developed cylinder wake, instantaneous forces and sampled velocity profile](docs/screenshots/wake.png)
 
-## Why AeroLattice?
+## Try a controlled experiment
 
-Most browser fluid demos are non-physical game smoke ("Stable Fluids") with heavy numerical diffusion and no force integration. **AeroLattice** brings a quantitative, validated **Lattice Boltzmann Method (LBM)** CFD studio directly into the browser:
+1. Open **Library → Slotted CST Wing**. Choose **Compare → Baseline NACA 0012**. Both shapes start from uniform flow using the working case's grid, fluid settings, direction and reference length.
+2. Drag the white handle to compare A and B on one color scale. Click the field to pin a probe. The probe reads both simulations at the same cell. The slice tool moves the velocity profile.
+3. Change the flap deflection. A keeps its original geometry. Both runs restart together, so a chart cannot mix measurements from different settings. The history selector shows drag, lift or pressure loss. The reported difference averages the last 120 paired samples at most, excluding step zero. Keep steps per frame constant for uniform sampling.
+4. Use **Save** to keep B's inputs, including painted obstacles, in local browser storage. Reopening starts a new simulation. **Export** saves a PNG, the latest 600 sampled readings per case, or one row per grid cell in CSV. Coordinates start at the lower left.
 
-- **Quantitative Physics Core (`D2Q9 TRT + Smagorinsky LES`):** Two-Relaxation-Time collision ($\Lambda = 1/4$) for exact wall placement and high-Re stability, Smagorinsky subgrid-scale turbulence closure, Zou-He velocity inlets, non-reflecting convective outlets, and exact **Momentum Exchange Method (MEM)** lift/drag force integration.
-- **WebGPU Compute + Zero-Dependency CPU Reference:** Native WGSL compute shaders run when `navigator.gpu` is available, with automatic fallback to a zero-allocation `Float32Array` SoA solver that runs identically in browsers and Node.js (enabling automated CI physics validation and headless evolutionary optimization).
-- **Interactive Parametric CAD & Live Sketching:** Live sliders for NACA 4-digit airfoils, Kulfan CST multi-element slotted wings, bluff-body boat-tails & wake splitters, Coandă-cusp Tesla valves, and staggered hydrofoil pin-fin arrays — plus freehand obstacle painting/erasing while fluid flows in real time.
-- **Aerospace-Grade Telemetry & Visualization:** Real-time $C_d(t)$, $C_l(t)$, $L/D$, Hann-windowed DFT Strouhal number $St$, inverted surface pressure coefficient ($-C_p$ vs $x/c$), movable cross-section wake velocity rake $u_x(y)/U_\infty$, point flow probe, RK2 smoke streamlines, velocity vectors, and 5 scientific colormaps (`Turbo`, `Coolwarm`, `Viridis`, `Inferno`, `Blueprint`).
-- **Built-In Evolutionary Shape Optimizer:** Run a `(1+1)` adaptive Evolution Strategy directly in the browser or CLI to discover novel geometries that beat classical engineering baselines.
+## Studies
 
----
+On a wing, **Studies → Angle sweep** evaluates six angles independently, from −4° to 16°. Each row averages lift and drag over the final quarter of the run, sampled every four steps. L/D uses the ratio of those means when drag is positive. Select a row to apply the angle or export the table.
 
-## Creative Engineering Discoveries
+Four seeded evolutionary searches explore slotted wings, bluff-body fairings, Tesla valves and pin fins. The panel identifies the starting geometry and grid. Studies run in a separate CPU worker. Canceling terminates the study. A finished study waits for you to load a result. Changes to the input design discard the active study.
 
-We used AeroLattice's evolutionary CFD engine to discover and verify **4 creative engineering designs** (all loadable as one-click interactive presets in the app — full report in [ENGINEERING_DISCOVERIES.md](ENGINEERING_DISCOVERIES.md)):
+## Reading the results
 
-| Engineering Challenge | Classical Baseline | AeroLattice Evolved Design | Verified Gain |
-| --- | --- | --- | --- |
-| **1. Low-Re Micro-Airfoil** ($Re=800$) | NACA 0012 ($\alpha=12^\circ$) | Slotted CST Wing + Coandă Flap | **+40.4% peak $C_l$** (`1.058 → 1.486`) |
-| **2. Bluff-Body Drag Reduction** ($Re=300$) | Bare Cylinder | Contoured Boat-Tail + Detached Splitter | **-10.2% system $C_d$** (`1.636 → 1.469`) |
-| **3. Microfluidic Valve** ($Re=220$) | Straight-Baffle Tesla Valve | Curved Coandă-Cusp Fluidic Diode | **+20.7% Diodicity** (`0.834 → 1.007`) |
-| **4. Liquid Cold Plate** ($Re=250$) | Staggered Circular Pin-Fins | Alternating Cambered Hydrofoil Lattice | **+62.0% Mixing/ΔP**, **-56.2% ΔP** |
+- The opening cylinder resumes from a [CPU restart](scripts/wake.ts) at step 9,040. Reset starts from uniform flow. The moving-lid cavity starts at rest. Space toggles playback outside form controls.
+- The solver uses D2Q9 two-relaxation-time lattice Boltzmann collision, optional Smagorinsky viscosity, bounce-back at solids, and momentum exchange for body forces. WebGPU runs when available. Choose CPU to use the reference implementation. The interface, simulation and study have separate execution threads.
+- Inputs use lattice units. The reference length stays fixed during geometry edits. Time t* is step × U / L. Drag and lift use ½U²L at unit reference density. Pressure drop uses mean density three cells inside each open end. Surface Cp groups samples by position above or below the body's mean height and uses projected horizontal span. Multiple bodies share that reference.
+- Grid mode shows the discrete obstacle mask. Other views interpolate the field and can show a smooth cylinder outline. Streamlines follow instantaneous velocity. Particles track the changing velocity field. Both are visual aids.
+- The cylinder preset uses optional inlet damping. A strip up to 18 cells wide relaxes distributions toward uniform inflow. The outlet blends extrapolation with a pressure correction. Reflections and domain blockage still affect forces.
+- St is a Hann-windowed estimate from lift samples using their lattice timestamps. A dash means the signal is insufficient or the peak is unresolved. The detector requires two periods in the window. Startup forces may be large. The startup label uses t* < 3 and is not a convergence test.
 
-<table>
-  <tr>
-    <td><img src="docs/screenshots/coanda-tesla-diode.png" alt="Coandă-Cusp Fluidic Diode" /></td>
-    <td><img src="docs/screenshots/hydrofoil-pinfin.png" alt="Alternating Hydrofoil Pin-Fin Lattice" /></td>
-  </tr>
-</table>
+These are exploratory 2D calculations. Check multiple resolutions, domain sizes and averaging windows before drawing conclusions. No heat transport, structural response or three-dimensional turbulence is simulated.
 
----
+## Local development
 
-## Physics Engine & Validation
+Use Node 22 and pnpm. Run these commands from the project root.
 
-AeroLattice ships with an automated CFD verification suite (`pnpm test` and `pnpm bench`):
-
-- **Poiseuille Channel Flow ($Re=30$):** **0.72%** relative $L_2$ error against the exact analytical parabola.
-- **Cylinder Cross-Flow ($Re=120$):** $C_{d,\text{mean}} = 1.563$, $C_{l,\text{amp}} = 0.415$, Strouhal number $St = 0.185$ via Hann-windowed DFT.
-- **Lid-Driven Cavity ($Re=100$):** Reproduces primary vortex recirculation ($\min u/U_{\text{lid}} = -0.180$ on 64×64 vs Ghia et al. 1982 `-0.211`).
-- **Airfoil Symmetry ($Re=350$):** NACA 0012 zero-lift at $0^\circ$ and antisymmetric lift at $\pm 8^\circ$.
-- **High-Re Turbulence ($Re=5000$):** Unconditionally stable with active Smagorinsky eddy viscosity $\nu_t > 0$.
-
----
-
-## Quick Start
-
-```bash
-git clone https://github.com/seankd3/aerolattice.git
-cd aerolattice
-pnpm install
-
-# Launch the interactive browser CFD workbench
+```sh
+pnpm install --frozen-lockfile
 pnpm dev
-
-# Run the physics validation test suite
+pnpm build
 pnpm test
-
-# Print quantitative CFD benchmark accuracy report
 pnpm bench
-
-# Re-run all 4 evolutionary CFD design discovery campaigns
-pnpm optimize
 ```
 
-## Architecture
+`pnpm wake` regenerates the opening restart and sampled history. `pnpm optimize` reruns four historical design searches and writes the campaign JSON.
 
-```text
-src/
-├── cfd/
-│   ├── types.ts          # Solver config, telemetry, parametric CAD geometry types
-│   ├── lbm-cpu.ts        # Reference D2Q9 TRT + Smagorinsky LES solver + MEM + DFT Strouhal
-│   ├── lbm-webgpu.ts     # Native WGSL WebGPU compute solver + automatic CPU fallback
-│   ├── geometry.ts       # NACA 4-digit, Kulfan CST, slotted flaps, Tesla valve, pin-fin CAD
-│   ├── optimizer.ts      # (1+1) Adaptive Evolution Strategy shape optimizer
-│   ├── colormaps.ts      # Scientific RGBA LUTs (Turbo, Coolwarm, Viridis, Inferno, Blueprint)
-│   ├── renderer.ts       # High-FPS field renderer + RK2 smoke streamlines + vectors + HUD
-│   └── presets.ts        # Benchmarks + 4 Baseline/Evolved creative discovery pairs
-├── components/
-│   ├── TelemetryCharts.tsx     # Live Cd/Cl history, -Cp(x/c), and wake slice u_x(y) plots
-│   ├── ParametricCadPanel.tsx  # Live geometry-adaptive CAD parameter sliders
-│   └── OptimizerPanel.tsx      # In-browser live evolutionary shape discovery UI
-└── App.tsx               # 3-column dark aerospace engineering workbench
-```
+## CPU checks
+
+| Case | Observation |
+| --- | --- |
+| Channel, Re 30 | 0.72% relative L₂ shape error against a parabola scaled to the simulated maximum |
+| Cylinder, Re 120, damping off | Mean Cd 1.750, lift half-range 0.726, St 0.205 |
+| Same cylinder, damping on | Mean Cd 1.723, lift half-range 0.556, St 0.200 |
+| Cavity, Re 100 | Minimum centerline horizontal speed ratio −0.180 on a 64 × 64 grid |
+
+The [benchmark script](scripts/validate-benchmarks.ts) uses a 180 × 80 cylinder domain, 14-cell diameter, 5,000 startup steps and 800 readings spaced four steps apart. The change with damping illustrates sensitivity to boundaries. The test suite also checks mirrored lift, finite fields in a short high-Re run, restart continuity, spectrum sampling, geometry edits and paired exports.
 
 ## License
 

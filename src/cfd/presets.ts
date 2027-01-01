@@ -4,22 +4,20 @@ export const PRESET_CASES: PresetCase[] = [
   // === ICONIC CFD BENCHMARKS & AEROSPACE ===
   {
     id: 'karman-cylinder',
-    name: 'Kármán Vortex Street (Re=150)',
+    name: 'Kármán Vortex Street',
     category: 'benchmark',
-    tagline: 'Classic cylinder cross-flow shedding benchmark',
-    description:
-      'Circular cylinder in uniform cross-flow at Re=150. Exhibits periodic Kármán vortex shedding with Strouhal number St ≈ 0.18 and alternating lift oscillations.',
     config: {
       nx: 280,
       ny: 120,
       uInlet: 0.08,
       reynolds: 150,
       charLength: 16,
+      dampInlet: true,
       boundaryMode: 'wind-tunnel',
       smagorinskyC: 0.0,
     },
     geometries: [
-      { kind: 'cylinder', cx: 0.24, cy: 0.5, radius: 8 / 120 },
+      { kind: 'cylinder', cx: 0.24, cy: 0.515, radius: 8 / 120 },
     ],
     defaultField: 'vorticity',
     defaultColormap: 'coolwarm',
@@ -28,9 +26,6 @@ export const PRESET_CASES: PresetCase[] = [
     id: 'naca-4412',
     name: 'NACA 4412 Cambered Airfoil',
     category: 'aerospace',
-    tagline: 'Classic cambered wing at 8° angle of attack',
-    description:
-      'High-lift NACA 4412 airfoil at α=8°, Re=1200 with Smagorinsky LES turbulence closure. Inspect surface Cp and live L/D.',
     config: {
       nx: 300,
       ny: 140,
@@ -57,11 +52,8 @@ export const PRESET_CASES: PresetCase[] = [
   },
   {
     id: 'lid-cavity',
-    name: 'Lid-Driven Cavity (Re=400)',
+    name: 'Lid-Driven Cavity',
     category: 'benchmark',
-    tagline: 'Ghia et al. (1982) canonical recirculating benchmark',
-    description:
-      'Square enclosure driven by a moving top wall at Re=400. Forms a primary central vortex and counter-rotating corner eddies.',
     config: {
       nx: 128,
       ny: 128,
@@ -79,13 +71,9 @@ export const PRESET_CASES: PresetCase[] = [
   // === CREATIVE DISCOVERY 1: HIGH-LIFT SLOTTED CST MICRO-AIRFOIL ===
   {
     id: 'disc-airfoil-baseline',
-    name: 'Discovery 1 · Baseline NACA 0012 (α=12°)',
+    name: 'Baseline NACA 0012 (α=12°)',
     category: 'discovery-baseline',
     discoveryGroup: 'high-lift-wing',
-    badge: 'Baseline',
-    tagline: 'Standard symmetric wing suffering laminar stall at α=12°',
-    description:
-      'Baseline NACA 0012 at α=12°, Re=800. Flow separates over the suction side, creating a thick wake and degraded L/D.',
     config: {
       nx: 280,
       ny: 130,
@@ -112,13 +100,9 @@ export const PRESET_CASES: PresetCase[] = [
   },
   {
     id: 'disc-airfoil-evolved',
-    name: 'Discovery 1 · AeroLattice Slotted CST Wing',
+    name: 'Slotted CST Wing',
     category: 'discovery-evolved',
     discoveryGroup: 'high-lift-wing',
-    badge: 'Evolved',
-    tagline: 'Evolutionary reflex-cambered CST wing + Coandă slot flap',
-    description:
-      'Evolved via AeroLattice CST optimization: high-camber aft-loaded main element paired with a Coandă-reenergized slotted micro-flap that suppresses suction-side stall.',
     config: {
       nx: 280,
       ny: 130,
@@ -154,13 +138,9 @@ export const PRESET_CASES: PresetCase[] = [
   // === CREATIVE DISCOVERY 2: PASSIVE WAKE-SPLITTER & BOAT-TAIL DRAG REDUCTION ===
   {
     id: 'disc-bluff-baseline',
-    name: 'Discovery 2 · Bare Bluff Cylinder (Re=300)',
+    name: 'Bare Bluff Cylinder',
     category: 'discovery-baseline',
     discoveryGroup: 'drag-reduction',
-    badge: 'Baseline',
-    tagline: 'Unfaired cylinder with violent Kármán shedding & high drag',
-    description:
-      'Bare circular bluff body at Re=300. Strong alternating vortices create deep low-pressure base suction and high Cd.',
     config: {
       nx: 280,
       ny: 120,
@@ -190,13 +170,9 @@ export const PRESET_CASES: PresetCase[] = [
   },
   {
     id: 'disc-bluff-evolved',
-    name: 'Discovery 2 · Boat-Tail + Detached Wake Splitter',
+    name: 'Boat-Tail + Detached Wake Splitter',
     category: 'discovery-evolved',
     discoveryGroup: 'drag-reduction',
-    badge: 'Evolved',
-    tagline: 'Passive boat-tail + detached splitter suppresses vortex shedding',
-    description:
-      'AeroLattice-optimized contoured boat-tail combined with a detached downstream wake splitter that arrests shear-layer roll-up and slashes total drag.',
     config: {
       nx: 280,
       ny: 120,
@@ -228,13 +204,9 @@ export const PRESET_CASES: PresetCase[] = [
   // === CREATIVE DISCOVERY 3: COANDA-CUSP TESLA FLUIDIC DIODE ===
   {
     id: 'disc-tesla-baseline',
-    name: 'Discovery 3 · Classical Straight Tesla Valve',
+    name: 'Classical Straight Tesla Valve',
     category: 'discovery-baseline',
     discoveryGroup: 'tesla-diode',
-    badge: 'Baseline',
-    tagline: 'Classical straight-baffle fluidic diode (toggle Reverse Flow!)',
-    description:
-      '3-stage classical Tesla valve with straight 45° baffles. Toggle Reverse Flow in the control bar to compare forward vs. reverse ΔP (Diodicity).',
     config: {
       nx: 280,
       ny: 110,
@@ -261,13 +233,9 @@ export const PRESET_CASES: PresetCase[] = [
   },
   {
     id: 'disc-tesla-evolved',
-    name: 'Discovery 3 · Coandă-Cusp Fluidic Diode',
+    name: 'Coandă-Cusp Fluidic Diode',
     category: 'discovery-evolved',
     discoveryGroup: 'tesla-diode',
-    badge: 'Evolved',
-    tagline: 'Curved Coandă-cusp baffles amplify reverse-flow jet collision',
-    description:
-      'AeroLattice-evolved fluidic diode with steeper Coandă-cusp deflectors and tuned return islands that maximize reverse pressure drop while keeping forward flow streamlined.',
     config: {
       nx: 280,
       ny: 110,
@@ -296,13 +264,9 @@ export const PRESET_CASES: PresetCase[] = [
   // === CREATIVE DISCOVERY 4: HYDROFOIL PIN-FIN THERMAL MIXER ===
   {
     id: 'disc-pinfin-baseline',
-    name: 'Discovery 4 · Circular Pin-Fin Cold Plate',
+    name: 'Circular Pin-Fin Cold Plate',
     category: 'discovery-baseline',
     discoveryGroup: 'thermal-mixer',
-    badge: 'Baseline',
-    tagline: 'Standard staggered circular pin-fins with high ΔP & dead wakes',
-    description:
-      'Conventional staggered circular pin-fin array used in electronics cold plates. Suffers large stagnant wake pockets and steep pressure drop.',
     config: {
       nx: 280,
       ny: 110,
@@ -330,13 +294,9 @@ export const PRESET_CASES: PresetCase[] = [
   },
   {
     id: 'disc-pinfin-evolved',
-    name: 'Discovery 4 · Alternating Hydrofoil Pin-Fin Lattice',
+    name: 'Alternating Hydrofoil Pin-Fin Lattice',
     category: 'discovery-evolved',
     discoveryGroup: 'thermal-mixer',
-    badge: 'Evolved',
-    tagline: 'Alternating cambered hydrofoils slash ΔP while driving cross-mixing',
-    description:
-      'AeroLattice-evolved staggered hydrofoil pin-fins with alternating ±16° pitch. Eliminates stagnant wake cores and dramatically increases mixing-per-unit-pressure-drop.',
     config: {
       nx: 280,
       ny: 110,

@@ -1,10 +1,5 @@
-import type {
-  ProbeReading,
-  SolverConfig,
-  SurfaceCpPoint,
-  TelemetryPoint,
-} from './types.ts';
-import { LbmCpuSolver } from './lbm-cpu.ts';
+import type { ProbeReading, SolverConfig, SurfaceCpPoint, TelemetryPoint } from './types.ts';
+import { LbmCpuSolver, dampingWidth } from './lbm-cpu.ts';
 
 const LBM_WGSL = /* wgsl */ `
 struct Params {
@@ -17,7 +12,7 @@ struct Params {
   cs2: f32,
   reverseFlow: u32,
   spongeWidth: u32,
-  _pad0: u32,
+  inletWidth: u32,
   _pad1: u32,
   _pad2: u32,
 };
@@ -299,6 +294,21 @@ fn apply_bc(@builtin(global_invocation_id) gid: vec3<u32>) {
       fOut[8u * n + idxL] = 0.08 * (f6 + 0.5 * (f2 - f4) + (1.0 / 6.0) * uxOut) + 0.92 * fOut[8u * n + next];
     }
   }
+  // One invocation owns this entire row after streaming.
+  let cx = array<f32,9>(0,1,0,-1,0,1,-1,-1,1);
+  let weights = array<f32,9>(4./9.,1./9.,1./9.,1./9.,1./9.,1./36.,1./36.,1./36.,1./36.);
+  let speed = select(params.uTarget,-params.uTarget,params.reverseFlow==1u);
+  for(var x=0u; x<params.inletWidth; x++) {
+    let a = 1.0 - f32(x)/f32(params.inletWidth);
+    let j = k*params.nx + select(x,params.nx-1u-x,params.reverseFlow==1u);
+    if (cellType[j] == CELL_SOLID || cellType[j] == CELL_WALL) { continue; }
+    for (var q=0u; q<9u; q++) {
+      let v = cx[q]*speed;
+      let eq = weights[q]*(1.+3.*v+4.5*v*v-1.5*speed*speed);
+      let i = q*n+j;
+      fOut[i] += 0.06*a*a*(eq-fOut[i]);
+    }
+  }
 }
 `;
 
@@ -316,6 +326,7 @@ export interface UnifiedCfdSolver {
   stepCount: number;
   setCellMask(mask: Uint8Array): void;
   resetFields(): void;
+  restore(f: Float32Array, history: TelemetryPoint[]): void;
   stepAsync(nSteps: number): Promise<void>;
   getTelemetry(): TelemetryPoint;
   probe(gx: number, gy: number): ProbeReading;
@@ -332,26 +343,67 @@ export class CpuSolverAdapter implements UnifiedCfdSolver {
     this.inner = new LbmCpuSolver(config);
   }
 
-  get nx() { return this.inner.nx; }
-  get ny() { return this.inner.ny; }
-  get config() { return this.inner.config; }
-  set config(c: SolverConfig) { this.inner.config = c; }
-  get cellType() { return this.inner.cellType; }
-  get ux() { return this.inner.ux; }
-  get uy() { return this.inner.uy; }
-  get rho() { return this.inner.rho; }
-  get vorticity() { return this.inner.vorticity; }
-  get nuT() { return this.inner.nuT; }
-  get stepCount() { return this.inner.stepCount; }
+  get nx() {
+    return this.inner.nx;
+  }
+  get ny() {
+    return this.inner.ny;
+  }
+  get config() {
+    return this.inner.config;
+  }
+  set config(c: SolverConfig) {
+    this.inner.config = c;
+  }
+  get cellType() {
+    return this.inner.cellType;
+  }
+  get ux() {
+    return this.inner.ux;
+  }
+  get uy() {
+    return this.inner.uy;
+  }
+  get rho() {
+    return this.inner.rho;
+  }
+  get vorticity() {
+    return this.inner.vorticity;
+  }
+  get nuT() {
+    return this.inner.nuT;
+  }
+  get stepCount() {
+    return this.inner.stepCount;
+  }
 
-  setCellMask(mask: Uint8Array) { this.inner.setCellMask(mask); }
-  resetFields() { this.inner.resetFields(); }
-  async stepAsync(nSteps: number) { this.inner.step(nSteps); }
-  getTelemetry() { return this.inner.getTelemetry(); }
-  probe(gx: number, gy: number) { return this.inner.probe(gx, gy); }
-  getSurfaceCp() { return this.inner.getSurfaceCp(); }
-  getCrossSection(gx: number) { return this.inner.getCrossSection(gx); }
-  destroy() { /* nothing to release */ }
+  setCellMask(mask: Uint8Array) {
+    this.inner.setCellMask(mask);
+  }
+  resetFields() {
+    this.inner.resetFields();
+  }
+  restore(f: Float32Array, history: TelemetryPoint[]) {
+    this.inner.restore(f, history);
+  }
+  async stepAsync(nSteps: number) {
+    this.inner.step(nSteps);
+  }
+  getTelemetry() {
+    return this.inner.getTelemetry();
+  }
+  probe(gx: number, gy: number) {
+    return this.inner.probe(gx, gy);
+  }
+  getSurfaceCp() {
+    return this.inner.getSurfaceCp();
+  }
+  getCrossSection(gx: number) {
+    return this.inner.getCrossSection(gx);
+  }
+  destroy() {
+    /* nothing to release */
+  }
 }
 
 export class WebGpuLbmSolver implements UnifiedCfdSolver {
@@ -378,7 +430,6 @@ export class WebGpuLbmSolver implements UnifiedCfdSolver {
   private bindGroupAB: GPUBindGroup;
   private bindGroupBA: GPUBindGroup;
   private ping = true;
-  private readbackBusy = false;
 
   private constructor(device: GPUDevice, config: SolverConfig) {
     this.device = device;
@@ -481,19 +532,39 @@ export class WebGpuLbmSolver implements UnifiedCfdSolver {
       const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
       if (!adapter) return null;
       const device = await adapter.requestDevice();
-      return new WebGpuLbmSolver(device, config);
+      device.pushErrorScope('validation');
+      const solver = new WebGpuLbmSolver(device, config);
+      if (await device.popErrorScope()) {
+        solver.destroy();
+        return null;
+      }
+      return solver;
     } catch {
       return null;
     }
   }
 
-  get cellType() { return this.mirror.cellType; }
-  get ux() { return this.mirror.ux; }
-  get uy() { return this.mirror.uy; }
-  get rho() { return this.mirror.rho; }
-  get vorticity() { return this.mirror.vorticity; }
-  get nuT() { return this.mirror.nuT; }
-  get stepCount() { return this.mirror.stepCount; }
+  get cellType() {
+    return this.mirror.cellType;
+  }
+  get ux() {
+    return this.mirror.ux;
+  }
+  get uy() {
+    return this.mirror.uy;
+  }
+  get rho() {
+    return this.mirror.rho;
+  }
+  get vorticity() {
+    return this.mirror.vorticity;
+  }
+  get nuT() {
+    return this.mirror.nuT;
+  }
+  get stepCount() {
+    return this.mirror.stepCount;
+  }
 
   public setCellMask(mask: Uint8Array): void {
     this.mirror.setCellMask(mask);
@@ -513,17 +584,19 @@ export class WebGpuLbmSolver implements UnifiedCfdSolver {
     this.ping = true;
   }
 
+  restore(f: Float32Array, history: TelemetryPoint[]) {
+    this.resetFields();
+    this.mirror.restore(f, history);
+    this.device.queue.writeBuffer(this.fBufA, 0, this.mirror.f as Float32Array<ArrayBuffer>);
+  }
+
   private writeUniforms(): void {
     this.mirror.config = { ...this.config };
     const buf = new ArrayBuffer(48);
     const u32 = new Uint32Array(buf);
     const f32 = new Float32Array(buf);
     const bm =
-      this.config.boundaryMode === 'wind-tunnel'
-        ? 0
-        : this.config.boundaryMode === 'channel'
-          ? 1
-          : 2;
+      this.config.boundaryMode === 'wind-tunnel' ? 0 : this.config.boundaryMode === 'channel' ? 1 : 2;
     const spongeWidth = bm === 2 ? 0 : Math.min(10, Math.floor(this.nx * 0.05));
 
     u32[0] = this.nx;
@@ -535,6 +608,7 @@ export class WebGpuLbmSolver implements UnifiedCfdSolver {
     f32[6] = this.config.smagorinskyC * this.config.smagorinskyC;
     u32[7] = this.config.reverseFlow ? 1 : 0;
     u32[8] = spongeWidth;
+    u32[9] = dampingWidth(this.config);
     this.device.queue.writeBuffer(this.paramsBuf, 0, buf);
   }
 
@@ -560,53 +634,48 @@ export class WebGpuLbmSolver implements UnifiedCfdSolver {
       p2.end();
 
       this.ping = !this.ping;
-      this.mirror.stepCount++;
     }
 
-    if (!this.readbackBusy) {
-      this.readbackBusy = true;
-      encoder.copyBufferToBuffer(this.macroBuf, 0, this.macroReadBuf, 0, 4 * this.nCells * 4);
-      encoder.copyBufferToBuffer(this.forceBuf, 0, this.forceReadBuf, 0, 2 * this.nCells * 4);
-      this.device.queue.submit([encoder.finish()]);
+    encoder.copyBufferToBuffer(this.macroBuf, 0, this.macroReadBuf, 0, 4 * this.nCells * 4);
+    encoder.copyBufferToBuffer(this.forceBuf, 0, this.forceReadBuf, 0, 2 * this.nCells * 4);
+    this.device.queue.submit([encoder.finish()]);
 
-      await Promise.all([
-        this.macroReadBuf.mapAsync(GPUMapMode.READ),
-        this.forceReadBuf.mapAsync(GPUMapMode.READ),
-      ]);
-      const macroArr = new Float32Array(this.macroReadBuf.getMappedRange());
-      const forceArr = new Float32Array(this.forceReadBuf.getMappedRange());
+    await Promise.all([
+      this.macroReadBuf.mapAsync(GPUMapMode.READ),
+      this.forceReadBuf.mapAsync(GPUMapMode.READ),
+    ]);
+    const macroArr = new Float32Array(this.macroReadBuf.getMappedRange());
+    const forceArr = new Float32Array(this.forceReadBuf.getMappedRange());
 
-      let fxSum = 0;
-      let fySum = 0;
-      for (let i = 0; i < this.nCells; i++) {
-        this.mirror.ux[i] = macroArr[4 * i];
-        this.mirror.uy[i] = macroArr[4 * i + 1];
-        this.mirror.rho[i] = macroArr[4 * i + 2];
-        this.mirror.nuT[i] = macroArr[4 * i + 3];
-        fxSum += forceArr[2 * i];
-        fySum += forceArr[2 * i + 1];
-      }
-
-      this.macroReadBuf.unmap();
-      this.forceReadBuf.unmap();
-      this.readbackBusy = false;
-
-      const signedFx = this.config.reverseFlow ? -fxSum : fxSum;
-      const qDyn = 0.5 * this.config.uInlet * this.config.uInlet * this.config.charLength;
-      this.mirror.lastFx = signedFx;
-      this.mirror.lastFy = fySum;
-      this.mirror.lastCd = qDyn > 1e-12 ? signedFx / qDyn : 0;
-      this.mirror.lastCl = qDyn > 1e-12 ? fySum / qDyn : 0;
-      this.mirror.computeVorticityAndDiagnostics();
-    } else {
-      this.device.queue.submit([encoder.finish()]);
+    let fxSum = 0;
+    let fySum = 0;
+    for (let i = 0; i < this.nCells; i++) {
+      this.mirror.ux[i] = macroArr[4 * i];
+      this.mirror.uy[i] = macroArr[4 * i + 1];
+      this.mirror.rho[i] = macroArr[4 * i + 2];
+      this.mirror.nuT[i] = macroArr[4 * i + 3];
+      fxSum += forceArr[2 * i];
+      fySum += forceArr[2 * i + 1];
     }
+
+    this.macroReadBuf.unmap();
+    this.forceReadBuf.unmap();
+    this.mirror.recordForce(fxSum, fySum, nSteps);
+    this.mirror.computeVorticityAndDiagnostics();
   }
 
-  getTelemetry() { return this.mirror.getTelemetry(); }
-  probe(gx: number, gy: number) { return this.mirror.probe(gx, gy); }
-  getSurfaceCp() { return this.mirror.getSurfaceCp(); }
-  getCrossSection(gx: number) { return this.mirror.getCrossSection(gx); }
+  getTelemetry() {
+    return this.mirror.getTelemetry();
+  }
+  probe(gx: number, gy: number) {
+    return this.mirror.probe(gx, gy);
+  }
+  getSurfaceCp() {
+    return this.mirror.getSurfaceCp();
+  }
+  getCrossSection(gx: number) {
+    return this.mirror.getCrossSection(gx);
+  }
 
   public destroy(): void {
     this.paramsBuf.destroy();
@@ -617,12 +686,13 @@ export class WebGpuLbmSolver implements UnifiedCfdSolver {
     this.forceBuf.destroy();
     this.macroReadBuf.destroy();
     this.forceReadBuf.destroy();
+    this.device.destroy();
   }
 }
 
 export async function createBestSolver(
   config: SolverConfig,
-  preferWebGpu = true
+  preferWebGpu = true,
 ): Promise<UnifiedCfdSolver> {
   if (preferWebGpu) {
     const gpu = await WebGpuLbmSolver.tryCreate(config);

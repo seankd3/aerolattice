@@ -8,11 +8,7 @@ interface Props {
 
 export const ParametricCadPanel: React.FC<Props> = ({ geometries, onChange }) => {
   if (geometries.length === 0) {
-    return (
-      <div className="desc-note">
-        No solid CAD body in this preset. Use <strong>Paint Solid</strong> in the top bar to sketch obstacles directly in the tunnel.
-      </div>
-    );
+    return <div className="desc-note">Use the brush above the flow field to add obstacles.</div>;
   }
 
   const g = geometries[0];
@@ -29,6 +25,7 @@ export const ParametricCadPanel: React.FC<Props> = ({ geometries, onChange }) =>
             <span className="control-val">{g.aoaDeg.toFixed(1)}°</span>
           </div>
           <input
+            aria-label="Angle of attack"
             type="range"
             min={-18}
             max={22}
@@ -43,6 +40,7 @@ export const ParametricCadPanel: React.FC<Props> = ({ geometries, onChange }) =>
             <span className="control-val">{(g.m * 100).toFixed(1)}%</span>
           </div>
           <input
+            aria-label="Maximum camber"
             type="range"
             min={0}
             max={0.09}
@@ -57,6 +55,7 @@ export const ParametricCadPanel: React.FC<Props> = ({ geometries, onChange }) =>
             <span className="control-val">{(g.t * 100).toFixed(0)}%</span>
           </div>
           <input
+            aria-label="Thickness ratio"
             type="range"
             min={0.06}
             max={0.24}
@@ -78,6 +77,7 @@ export const ParametricCadPanel: React.FC<Props> = ({ geometries, onChange }) =>
             <span className="control-val">{g.aoaDeg.toFixed(1)}°</span>
           </div>
           <input
+            aria-label="Wing pitch"
             type="range"
             min={-6}
             max={18}
@@ -94,6 +94,7 @@ export const ParametricCadPanel: React.FC<Props> = ({ geometries, onChange }) =>
                 <span className="control-val">{g.flap.deflectionDeg.toFixed(0)}°</span>
               </div>
               <input
+                aria-label="Slot flap deflection"
                 type="range"
                 min={0}
                 max={34}
@@ -113,9 +114,10 @@ export const ParametricCadPanel: React.FC<Props> = ({ geometries, onChange }) =>
                 <span className="control-val">{(g.flap.gapX * 100).toFixed(1)}%c</span>
               </div>
               <input
+                aria-label="Slot gap"
                 type="range"
                 min={0.01}
-                max={0.10}
+                max={0.1}
                 step={0.005}
                 value={g.flap.gapX}
                 onChange={(e) =>
@@ -171,6 +173,7 @@ export const ParametricCadPanel: React.FC<Props> = ({ geometries, onChange }) =>
               <span className="control-val">{g.boatTailLength.toFixed(2)} R</span>
             </div>
             <input
+              aria-label="Boat-tail length"
               type="range"
               min={0.6}
               max={3.4}
@@ -187,6 +190,7 @@ export const ParametricCadPanel: React.FC<Props> = ({ geometries, onChange }) =>
               <span className="control-val">{g.splitterGap.toFixed(2)} R</span>
             </div>
             <input
+              aria-label="Splitter gap"
               type="range"
               min={0.4}
               max={3.0}
@@ -209,6 +213,7 @@ export const ParametricCadPanel: React.FC<Props> = ({ geometries, onChange }) =>
             <span className="control-val">{g.baffleAngleDeg.toFixed(0)}°</span>
           </div>
           <input
+            aria-label="Baffle angle"
             type="range"
             min={30}
             max={74}
@@ -223,6 +228,7 @@ export const ParametricCadPanel: React.FC<Props> = ({ geometries, onChange }) =>
             <span className="control-val">{g.cuspCurvature.toFixed(2)}</span>
           </div>
           <input
+            aria-label="Cusp curvature"
             type="range"
             min={0}
             max={1.4}
@@ -237,10 +243,11 @@ export const ParametricCadPanel: React.FC<Props> = ({ geometries, onChange }) =>
             <span className="control-val">{(g.baffleLength * 100).toFixed(0)}%H</span>
           </div>
           <input
+            aria-label="Baffle length"
             type="range"
             min={0.34}
             max={0.65}
-            step={0.02}
+            step={0.01}
             value={g.baffleLength}
             onChange={(e) => updateFirst({ ...g, baffleLength: Number(e.target.value) })}
           />
@@ -276,6 +283,7 @@ export const ParametricCadPanel: React.FC<Props> = ({ geometries, onChange }) =>
                 <span className="control-val">±{g.aoaDeg.toFixed(0)}°</span>
               </div>
               <input
+                aria-label="Alternating pitch"
                 type="range"
                 min={0}
                 max={28}
@@ -290,9 +298,10 @@ export const ParametricCadPanel: React.FC<Props> = ({ geometries, onChange }) =>
                 <span className="control-val">{(g.camber * 100).toFixed(1)}%</span>
               </div>
               <input
+                aria-label="Hydrofoil camber"
                 type="range"
                 min={0}
-                max={0.10}
+                max={0.1}
                 step={0.005}
                 value={g.camber}
                 onChange={(e) => updateFirst({ ...g, camber: Number(e.target.value) })}
@@ -312,6 +321,7 @@ export const ParametricCadPanel: React.FC<Props> = ({ geometries, onChange }) =>
           <span className="control-val">{(g.radius * 100).toFixed(1)}%H</span>
         </div>
         <input
+          aria-label="Cylinder radius"
           type="range"
           min={0.03}
           max={0.14}

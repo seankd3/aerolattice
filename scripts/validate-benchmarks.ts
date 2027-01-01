@@ -32,7 +32,7 @@ function runPoiseuille() {
   console.log(`1. Poiseuille Channel (Re=30): u_max=${uMax.toFixed(4)}, Rel L2 Error=${relL2Pct.toFixed(2)}% (Analytical target: < 3%)`);
 }
 
-function runCylinder() {
+function runCylinder(dampInlet: boolean) {
   const nx = 180;
   const ny = 80;
   const solver = new LbmCpuSolver({
@@ -41,6 +41,7 @@ function runCylinder() {
     uInlet: 0.08,
     reynolds: 120,
     charLength: 14,
+    dampInlet,
     boundaryMode: 'wind-tunnel',
     smagorinskyC: 0,
   });
@@ -51,12 +52,12 @@ function runCylinder() {
   );
   solver.setCellMask(mask);
   solver.resetFields();
-  solver.step(1400);
+  solver.step(5000);
 
   let cdSum = 0;
   let clMin = Infinity;
   let clMax = -Infinity;
-  for (let i = 0; i < 200; i++) {
+  for (let i = 0; i < 800; i++) {
     solver.step(4);
     const t = solver.getTelemetry();
     cdSum += t.cd;
@@ -64,7 +65,7 @@ function runCylinder() {
     clMax = Math.max(clMax, t.cl);
   }
   console.log(
-    `2. Cylinder Cross-Flow (Re=120): Cd_mean=${(cdSum / 200).toFixed(3)}, Cl_amp=${(0.5 * (clMax - clMin)).toFixed(3)}, St=${solver.lastStrouhal.toFixed(3)} (Literature: Cd~1.3-1.6 w/ blockage, St~0.16-0.19)`
+    `2. Cylinder Cross-Flow (Re=120, inlet damping=${dampInlet}): Cd_mean=${(cdSum / 800).toFixed(3)}, Cl_amp=${(0.5 * (clMax - clMin)).toFixed(3)}, St=${solver.lastStrouhal.toFixed(3)} (confined domain, 14 cells across diameter)`
   );
 }
 
@@ -90,5 +91,6 @@ function runCavity() {
 
 console.log('=== AeroLattice D2Q9 TRT + LES Validation Benchmarks ===');
 runPoiseuille();
-runCylinder();
+runCylinder(false);
+runCylinder(true);
 runCavity();
